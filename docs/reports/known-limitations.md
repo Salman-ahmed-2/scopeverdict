@@ -1,0 +1,6 @@
+# Known Limitations & Operational Prerequisites
+
+1. **Container Runtime Dependencies**: The AI Studio build sandbox does not include `docker`, `kubectl`, or a local `.git` remote. All Dockerfiles, `docker-compose.yml`, Kubernetes manifests (`k8s/`), GitHub Actions workflows, and `Jenkinsfile` are authored and validated structurally, and must be executed against a local `kind`/`k3d` cluster with Calico/Cilium for live NetworkPolicy verification.
+2. **External API Credentials**: Live GitHub higher-rate-limit queries, Product Hunt, Reddit, and live Gemini hosted fallback (`GEMINI_API_KEY`) require environment secrets configured at runtime. Without `GEMINI_API_KEY`, M10 uses the calibrated local rubric scorer transparently while flagging fallback status in traces.
+3. **Offline QLoRA Training**: `jobs/finetune/train_lora.py` and dataset generation scripts are ready to execute on free T4 GPU environments (Colab/Kaggle); model weights are intentionally excluded from Git per submission rules.
+4. **Local Preview Database**: Local preview persists relational data via Node's built-in `node:sqlite` (`data/scopeverdict.db`), whereas Kubernetes deployments target PostgreSQL (`migrations/001_initial.sql`).

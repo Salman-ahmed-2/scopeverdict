@@ -1,0 +1,83 @@
+{
+  "version": "r5",
+  "dimensions": {
+    "demand_pain": {
+      "rubric_version": "demand_pain@v3",
+      "scale": "0-5",
+      "anchors": {
+        "5": "Five or more independent sources across 2+ platforms describe the recurring problem with clear 6-month growth.",
+        "4": "Four independent sources across 2+ platforms show sustained user complaints or willingness to pay.",
+        "3": "Two or three sources demonstrate the problem, though growth or urgency is moderate.",
+        "2": "Mentioned occasionally as a secondary annoyance without dedicated demand.",
+        "1": "A single weak or dated mention.",
+        "0": "No verifiable evidence of user pain."
+      },
+      "features": ["n_sources", "n_platforms", "complaint_count", "trend_growth"]
+    },
+    "competition": {
+      "rubric_version": "competition@v3",
+      "scale": "0-5",
+      "anchors": {
+        "5": "No entrenched direct competitors for this target workflow; open room to enter.",
+        "4": "Only fragmented scripts or generic spreadsheets compete directly.",
+        "3": "A few active competitors exist, but none dominate the specific student/builder segment.",
+        "2": "Multiple funded startups or popular open-source tools already solve most of the workflow.",
+        "1": "Saturated category with dominant incumbents and high switching costs.",
+        "0": "Exact feature-for-feature commoditized market."
+      },
+      "features": ["direct_competitors", "funded_incumbents", "niche_saturation"]
+    },
+    "differentiation": {
+      "rubric_version": "differentiation@v3",
+      "scale": "0-5",
+      "anchors": {
+        "5": "Novel technical mechanism or workflow gap verified across multiple user complaints.",
+        "4": "Clear unaddressed segment or UX bottleneck missed by incumbent tools.",
+        "3": "Meaningful workflow specialization compared to generic horizontal tools.",
+        "2": "Incremental wrapper or minor UX polish over existing products.",
+        "1": "Thin clone with negligible distinction.",
+        "0": "Indistinguishable duplicate of an existing product."
+      },
+      "features": ["gap_citations", "feature_overlap"]
+    },
+    "feasibility": {
+      "rubric_version": "feasibility@v3",
+      "scale": "0-5",
+      "anchors": {
+        "5": "Core MVP fits comfortably inside 70% of student hours using existing skills and available compute.",
+        "4": "Achievable within available hours and skills with modest learning overhead.",
+        "3": "Tight fit for available hours or requires learning 1–2 new stack components.",
+        "2": "Exceeds comfortable solo/team hours or demands paid GPU/infra beyond student compute.",
+        "1": "Severely under-resourced; requires multi-month enterprise integrations.",
+        "0": "Infeasible within student timeline and compute constraints."
+      },
+      "features": ["hours_ratio", "skill_overlap", "compute_fit"]
+    },
+    "risk": {
+      "rubric_version": "risk@v3",
+      "scale": "0-5",
+      "anchors": {
+        "5": "Uses public APIs/local data with zero regulatory, privacy, or platform-ToS exposure.",
+        "4": "Minimal operational risk; standard OAuth or public data caching suffices.",
+        "3": "Moderate platform API dependency or minor data-handling rules manageable with standard guards.",
+        "2": "High scraping fragility, rate-limit exposure, or sensitive PII handling.",
+        "1": "Serious copyright, scraping ToS violation, or safety liability.",
+        "0": "Severe legal, medical, financial compliance, or safety blocker."
+      },
+      "features": ["compliance_flags", "api_dependency"]
+    },
+    "learning": {
+      "rubric_version": "learning@v3",
+      "scale": "0-5",
+      "anchors": {
+        "5": "Demonstrates end-to-end systems engineering, applied AI/RAG, and measurable evaluation strong on a CV.",
+        "4": "Builds deep practical mastery in target stack skills and produces a clear portfolio artifact.",
+        "3": "Solid engineering practice with moderate novelty.",
+        "2": "Mostly boilerplate CRUD with limited technical differentiation.",
+        "1": "Trivial script with little portfolio value.",
+        "0": "No meaningful skill growth."
+      },
+      "features": ["skill_alignment", "systems_depth"]
+    }
+  }
+}

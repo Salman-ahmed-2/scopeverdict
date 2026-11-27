@@ -1,0 +1,15 @@
+# Requirements Traceability Matrix
+
+| Req ID | Module(s) | Issue File | Implementation Path | Tests | Docs |
+|---|---|---|---|---|---|
+| U1 (Auth & Profile) | M1, M2 | `04-authentication.md`, `05-student-profile.md` | `src/server/m2/authService.ts`, `src/server/m2/profileService.ts`, `src/components/ProfileView.tsx` | `src/server/m2/profileService.test.ts` | `docs/technical/database-design.md` |
+| U2 (Discover) | M3, M7, M8 | `07-orchestrator.md`, `12-niche-analysis.md`, `13-idea-generation.md` | `src/server/m3/orchestrator.ts`, `src/server/m7/nicheAnalyst.ts`, `src/server/m8/ideaGenerator.ts` | `src/server/m3/orchestrator.test.ts` | `docs/architecture/discover-workflow.md` |
+| U3 (Live Stream) | M1, M3, M13 | `06-api-gateway.md`, `18-agenticops.md` | `server.ts` (`/api/runs/:id/events`), `src/components/LiveRunStream.tsx` | `src/server/m3/orchestrator.test.ts` | `docs/technical/api-reference.md` |
+| U4 (Budget Approval) | M3, M12 | `17-critic-guardrails.md` | `src/server/m12/criticGuardrails.ts`, `src/server/m3/orchestrator.ts` | `src/server/m12/criticGuardrails.test.ts` | `docs/architecture/validate-workflow.md` |
+| U5, U6, U10 (Validate & Card) | M9, M10, M11 | `14-validation-agents.md`, `15-scoring-model.md`, `16-verdict-engine.md` | `src/server/m9/validationAgents.ts`, `src/server/m10/scoringModel.ts`, `src/server/m11/verdictEngine.ts`, `src/components/VerdictCard.tsx` | `src/server/m11/verdictEngine.test.ts` | `docs/ml/verdict-calibration.md` |
+| U7 (What-If) | M11, M2 | `16-verdict-engine.md` | `src/server/m11/verdictEngine.ts`, `server.ts` (`/api/ideas/:id/whatif`) | `src/server/m11/verdictEngine.test.ts` | `docs/architecture/validate-workflow.md` |
+| U8 (Challenge) | M8, M12, M11 | `17-critic-guardrails.md` | `src/server/m12/criticGuardrails.ts`, `server.ts` (`/api/ideas/:id/challenge`) | `src/server/m12/criticGuardrails.test.ts` | `docs/architecture/validate-workflow.md` |
+| U9 (History & Compare) | M1, M2 | `05-student-profile.md`, `19-frontend-integration.md` | `src/components/CompareView.tsx`, `src/components/HistoryView.tsx` | UI verification | `docs/technical/api-reference.md` |
+| RAG & Scouts | M4, M5, M6, M6i | `08-tool-layer.md`, `09-scout-agents.md`, `10-knowledge-base.md`, `11-ingestion-pipeline.md` | `src/server/m5/toolLayer.ts`, `src/server/m4/scouts.ts`, `src/server/m6/knowledgeBase.ts`, `src/server/m6/ingestion.ts` | `src/server/m6/knowledgeBase.test.ts`, `src/server/m5/toolLayer.test.ts` | `docs/decisions/ADR-002.md`, `ADR-003.md` |
+| AgenticOps & Fine-Tuning | M10t, M13 | `18-agenticops.md`, `20-fine-tuning-pipeline.md` | `src/server/m13/agenticOps.ts`, `jobs/finetune/`, `eval/` | `src/server/m13/agenticOps.test.ts` | `docs/ml/verdict-calibration.md` |
+| Platform & K8s | M14 | `21-dockerization.md`, `22-kubernetes-deployment.md`, `23-github-actions.md`, `24-jenkins-pipeline.md` | `services/*/Dockerfile`, `k8s/`, `.github/workflows/`, `Jenkinsfile`, `docker-compose.yml` | YAML & CI checks | `docs/architecture/deployment-architecture.md` |
