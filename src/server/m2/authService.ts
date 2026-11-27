@@ -1,0 +1,209 @@
+import crypto from 'node:crypto';
+import type { Request, Response, NextFunction } from 'express';
+import { getDb } from '../db/database';
+import { computeProfileHash } from '../cache/cache';
+import type { StudentProfile } from '../schemas/contracts';
+
+const SESSION_SECRET =
+  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length > 0
+    ? process.env.SESSION_SECRET
+    : crypto.randomBytes(32).toString('hex');
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string;
+}
+
+export interface AuthenticatedRequest extends Request {
+  user?: AuthUser;
+}
+
+function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPassword(password: string, stored: string): boolean {
+  const [salt, keyHex] = stored.split(':');
+  if (!salt || !keyHex) return false;
+  const keyBuf = Buffer.from(keyHex, 'hex');
+  const derivedBuf = crypto.scryptSync(password, salt, 64);
+  if (keyBuf.length !== derivedBuf.length) return false;
+  return crypto.timingSafeEqual(keyBuf, derivedBuf);
+}
+
+export function signToken(user: AuthUser): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      sub: user.id,
+      email: user.email,
+      name: user.name,
+      exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+    })
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+export function verifyToken(token: string): AuthUser | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(payload)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      sub: string;
+      email: string;
+      name: string;
+      exp: number;
+    };
+    if (!parsed.sub || Date.now() > parsed.exp) return null;
+    return { id: parsed.sub, email: parsed.email, name: parsed.name };
+  } catch {
+    return null;
+  }
+}
+
+export function createDefaultProfile(userId: string): StudentProfile {
+  const db = getDb();
+  const profile: StudentProfile = {
+    user_id: userId,
+    skills: ['python', 'typescript', 'react', 'docker'],
+    hours_per_week: 12,
+    weeks_available: 12,
+    team_size: 2,
+    compute: 'laptop',
+    goal: 'portfolio',
+    interests: ['devtools', 'ai-infra', 'edtech'],
+  };
+  const hash = computeProfileHash(profile);
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT OR IGNORE INTO profiles (user_id, skills, hours_per_week, weeks_available, team_size, compute, goal, interests, profile_hash, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    userId,
+    JSON.stringify(profile.skills),
+    profile.hours_per_week,
+    profile.weeks_available,
+    profile.team_size,
+    profile.compute,
+    profile.goal,
+    JSON.stringify(profile.interests),
+    hash,
+    now
+  );
+  return profile;
+}
+
+export function registerUser(
+  email: string,
+  password: string,
+  name?: string
+): { ok: true; token: string; user: AuthUser } | { ok: false; status: number; error: string } {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return { ok: false, status: 400, error: 'Please provide a valid email address.' };
+  }
+  if (password.length < 6) {
+    return { ok: false, status: 400, error: 'Password must be at least 6 characters.' };
+  }
+  const db = getDb();
+  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail) as
+    | { id: string }
+    | undefined;
+  if (existing) {
+    return { ok: false, status: 409, error: 'An account with this email already exists.' };
+  }
+
+  const user: AuthUser = {
+    id: `u_${crypto.randomUUID().slice(0, 8)}`,
+    email: cleanEmail,
+    name: (name && name.trim()) || cleanEmail.split('@')[0],
+  };
+  const hash = hashPassword(password);
+  const now = new Date().toISOString();
+
+  db.prepare('INSERT INTO users (id, email, name, hash, created_at) VALUES (?, ?, ?, ?, ?)').run(
+    user.id,
+    user.email,
+    user.name,
+    hash,
+    now
+  );
+  createDefaultProfile(user.id);
+  return { ok: true, token: signToken(user), user };
+}
+
+export function loginUser(
+  email: string,
+  password: string
+): { ok: true; token: string; user: AuthUser } | { ok: false; status: number; error: string } {
+  const cleanEmail = email.trim().toLowerCase();
+  const db = getDb();
+  const row = db
+    .prepare('SELECT id, email, name, hash FROM users WHERE email = ?')
+    .get(cleanEmail) as { id: string; email: string; name: string; hash: string } | undefined;
+
+  if (!row || !row.hash || !verifyPassword(password, row.hash)) {
+    return { ok: false, status: 401, error: 'Invalid email or password.' };
+  }
+
+  const user: AuthUser = { id: row.id, email: row.email, name: row.name };
+  return { ok: true, token: signToken(user), user };
+}
+
+export function getOrCreateDemoSession(): { token: string; user: AuthUser } {
+  const db = getDb();
+  const demoEmail = 'student@nuces.edu.pk';
+  let row = db
+    .prepare('SELECT id, email, name FROM users WHERE email = ?')
+    .get(demoEmail) as AuthUser | undefined;
+
+  if (!row) {
+    const id = 'u_demo_01';
+    const now = new Date().toISOString();
+    // Demo account signs in exclusively via the explicit demo session route (empty hash cannot match password login)
+    db.prepare(
+      'INSERT OR IGNORE INTO users (id, email, name, hash, created_at) VALUES (?, ?, ?, ?, ?)'
+    ).run(id, demoEmail, 'Ayesha Tariq', '', now);
+    createDefaultProfile(id);
+    row = { id, email: demoEmail, name: 'Ayesha Tariq' };
+  }
+
+  return { token: signToken(row), user: row };
+}
+
+export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+  const authHeader = req.headers.authorization;
+  const queryToken = typeof req.query.token === 'string' ? req.query.token : undefined;
+  const rawToken =
+    authHeader && authHeader.startsWith('Bearer ')
+      ? authHeader.slice(7).trim()
+      : queryToken;
+
+  if (!rawToken) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const user = verifyToken(rawToken);
+  if (!user) {
+    res.status(401).json({ error: 'Invalid or expired session token.' });
+    return;
+  }
+  req.user = user;
+  next();
+}

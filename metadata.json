@@ -1,0 +1,6 @@
+{
+  "name": "ScopeVerdict — Idea Generator with Go / No-Go",
+  "description": "Interactive multi-agent system for discovering, evaluating, and validating student startup and software project ideas with evidence-backed scoring and a deterministic verdict engine.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

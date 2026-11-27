@@ -1,0 +1,22 @@
+[
+  { "id": "q01", "query": "kubernetes cost monitoring kubecost finops", "expectedNiche": "devtools", "expectedTerms": ["kubernetes", "cost"] },
+  { "id": "q02", "query": "postgres query profiler slow sql explain", "expectedNiche": "devtools", "expectedTerms": ["postgres", "query"] },
+  { "id": "q03", "query": "student exam flashcard spaced repetition anki", "expectedNiche": "edtech", "expectedTerms": ["flashcard", "spaced"] },
+  { "id": "q04", "query": "github pull request automated code review security", "expectedNiche": "devtools", "expectedTerms": ["pull request", "review"] },
+  { "id": "q05", "query": "invoice reconciliation freelance bookkeeping pdf", "expectedNiche": "fintech", "expectedTerms": ["invoice", "bookkeeping"] },
+  { "id": "q06", "query": "local llm rag document search pdf citation", "expectedNiche": "ai-infra", "expectedTerms": ["rag", "citation"] },
+  { "id": "q07", "query": "ci cd pipeline flaky test detection logs", "expectedNiche": "devtools", "expectedTerms": ["flaky", "ci"] },
+  { "id": "q08", "query": "university timetable scheduling conflict solver", "expectedNiche": "edtech", "expectedTerms": ["timetable", "scheduling"] },
+  { "id": "q09", "query": "accessibility audit wcag contrast checker browser", "expectedNiche": "design-tools", "expectedTerms": ["wcag", "accessibility"] },
+  { "id": "q10", "query": "clinical appointment reminder sms no show", "expectedNiche": "healthtech", "expectedTerms": ["appointment", "clinic"] },
+  { "id": "q11", "query": "api rate limit gateway observability latency", "expectedNiche": "devtools", "expectedTerms": ["rate limit", "latency"] },
+  { "id": "q12", "query": "prompt injection firewall guardrail llm agent", "expectedNiche": "ai-infra", "expectedTerms": ["injection", "guardrail"] },
+  { "id": "q13", "query": "supply chain carbon emissions scope 3 tracking", "expectedNiche": "climate", "expectedTerms": ["carbon", "emissions"] },
+  { "id": "q14", "query": "open source license compliance sbom vulnerability", "expectedNiche": "security", "expectedTerms": ["sbom", "license"] },
+  { "id": "q15", "query": "remote team async standup engineering metrics", "expectedNiche": "productivity", "expectedTerms": ["async", "standup"] },
+  { "id": "q16", "query": "browser extension bookmark knowledge graph", "expectedNiche": "productivity", "expectedTerms": ["bookmark", "knowledge"] },
+  { "id": "q17", "query": "automated grading programming lab unit tests", "expectedNiche": "edtech", "expectedTerms": ["grading", "lab"] },
+  { "id": "q18", "query": "real estate lease clause risk extraction", "expectedNiche": "legaltech", "expectedTerms": ["lease", "clause"] },
+  { "id": "q19", "query": "docker container image size optimization slim", "expectedNiche": "devtools", "expectedTerms": ["docker", "container"] },
+  { "id": "q20", "query": "synthetic test data generator schema privacy", "expectedNiche": "ai-infra", "expectedTerms": ["synthetic", "privacy"] }
+]
