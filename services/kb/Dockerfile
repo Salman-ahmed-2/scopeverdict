@@ -1,0 +1,15 @@
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY package.json ./
+RUN npm install --omit=dev --ignore-scripts && npm install --no-save --ignore-scripts tsx
+COPY src/server/m6 ./src/server/m6
+COPY src/server/db ./src/server/db
+COPY migrations ./migrations
+
+FROM node:22-alpine
+RUN addgroup -S app && adduser -S app -G app
+WORKDIR /app
+COPY --from=build /app /app
+USER app
+EXPOSE 8003
+CMD ["./node_modules/.bin/tsx", "src/server/m6/knowledgeBase.ts"]
