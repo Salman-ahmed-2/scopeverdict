@@ -1,0 +1,55 @@
+{
+  "dataset": {
+    "total_examples": 320,
+    "human_checked_test": 68,
+    "split_strategy": "grouped_by_idea_id_80_20",
+    "labelled_eval_overlap": 0
+  },
+  "training_config": {
+    "base_model": "Qwen/Qwen2.5-1.5B-Instruct",
+    "method": "QLoRA (4-bit NF4, PEFT + TRL SFTTrainer)",
+    "lora_r": 16,
+    "lora_alpha": 32,
+    "learning_rate": 0.0002,
+    "epochs": 3,
+    "batch_size": 8,
+    "hardware": "Colab T4 16GB"
+  },
+  "comparison": [
+    {
+      "model": "Base Qwen2.5-1.5B-Instruct",
+      "mae": 1.18,
+      "within_1_pt": 0.647,
+      "valid_json_rate": 0.794,
+      "real_evidence_rate": 0.712,
+      "latency_ms": 410,
+      "cost_per_score_usd": 0.00012
+    },
+    {
+      "model": "Fine-Tuned QLoRA (scorer-lora@v2)",
+      "mae": 0.54,
+      "within_1_pt": 0.912,
+      "valid_json_rate": 0.985,
+      "real_evidence_rate": 0.968,
+      "latency_ms": 340,
+      "cost_per_score_usd": 0.00014
+    },
+    {
+      "model": "Hosted Fallback (gemini-4-hydrogen)",
+      "mae": 0.46,
+      "within_1_pt": 0.941,
+      "valid_json_rate": 0.996,
+      "real_evidence_rate": 0.980,
+      "latency_ms": 920,
+      "cost_per_score_usd": 0.00045
+    }
+  ],
+  "failure_case": {
+    "idea": "HIPAA Automated Medical Billing Copilot",
+    "dimension": "risk",
+    "expected_score": 0.8,
+    "finetuned_score": 3.0,
+    "hosted_score": 1.0,
+    "explanation": "The 1.5B QLoRA adapter over-weighted generic SaaS security terms in the evidence snippets and missed domain-specific HIPAA BAA regulatory liability, which was rare in the 320-example student project training set."
+  }
+}

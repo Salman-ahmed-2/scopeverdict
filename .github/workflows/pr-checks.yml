@@ -1,0 +1,45 @@
+name: pr-checks
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-typecheck-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - name: Run Deterministic Verdict Engine & Guardrail Tests
+        run: npx --yes tsx --test src/server/m11/verdictEngine.test.ts src/server/m5/toolLayer.test.ts src/server/m12/criticGuardrails.test.ts src/server/m13/agenticOps.test.ts
+      - name: Retrieval Quality Gate (Recall@5 >= 0.75 across 20 queries)
+        run: npx --yes tsx --test src/server/m6/knowledgeBase.test.ts
+
+  docker-and-security-scan:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [gateway, orchestrator, tools, kb, scorer, verdict, agentops]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Image (${{ matrix.service }})
+        run: docker build -t scopeverdict-${{ matrix.service }}:${{ github.sha }} -f services/${{ matrix.service }}/Dockerfile .
+      - name: Trivy Vulnerability Scan
+        uses: aquasecurity/trivy-action@0.24.0
+        with:
+          image-ref: "scopeverdict-${{ matrix.service }}:${{ github.sha }}"
+          exit-code: "1"
+          severity: "CRITICAL"
+
+  kubernetes-manifest-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Kubernetes YAML Manifests
+        run: |
+          python3 -c "import yaml, glob; [list(yaml.safe_load_all(open(f))) for f in glob.glob('k8s/*.yaml')]"

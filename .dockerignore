@@ -1,0 +1,10 @@
+node_modules
+dist
+data
+traces
+.git
+.env
+.playwright-cli
+*.gguf
+*.safetensors
+*.bin
