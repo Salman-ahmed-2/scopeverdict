@@ -1,20 +1,45 @@
-# Module Responsibilities (M1–M14, M6i, M10t)
+# Module Responsibilities and Implementation Status
 
-| Module | Name | Primary Responsibility | Key Interfaces |
+The M-numbering is a project organization scheme. In the current checkout,
+modules M1–M13 are primarily folders/functions imported into one Express
+process. M14 denotes the delivery assets. A module name or a container image
+does not imply an independently deployed, network-connected service.
+
+| Module | Responsibility in the current repository | Main source | Status / boundary |
 |---|---|---|---|
-| **M1** | Web UI & API Gateway | Single entry point; React SPA, auth middleware, rate limiting, input validation, SSE progress streaming | `/api/auth/*`, `/api/profile`, `/api/discover`, `/api/validate`, `/api/runs/:id/*`, `/api/ideas/*` |
-| **M2** | Profile, Session & Cache | Relational persistence (`users`, `profiles`, `ideas`, `idea_versions`, `verdicts`, `dimension_scores`, `approvals`, `traces_index`, `conversations`) and TTL cache keyed by `profile_hash` & `rubric_version` | Repository & Cache service |
-| **M3** | Orchestrator | State-machine supervisor for Discover and Validate workflows; parallel execution, retries, timeouts, budget enforcement, approval pause/resume, incremental What-If re-runs | `startDiscoverRun()`, `startValidateRun()`, `resumeApproval()`, `answerClarification()` |
-| **M4** | Scout Agents | Official API connectors for Hacker News, GitHub, and YC Directory; scheduled and on-demand fetching routed exclusively through M5 | `runScout(source, query)` |
-| **M5** | Tool Layer | Single controlled internet exit; domain allow-list, SSRF IP guard, per-domain rate limit, `robots.txt` check, response cache, prompt-injection sanitizer | `POST /internal/fetch` |
-| **M6** | Knowledge Base (RAG) | Hybrid retrieval (BM25 + vector cosine similarity + RRF reranking), filters by source/niche/date, evidence IDs (`card_id#cN`), freshness & coverage metrics | `POST /internal/search`, `getRetrievalBenchmark()` |
-| **M6i** | Ingestion Jobs | Repeatable deduplicating pipeline converting fetched/curated records into >=1,500 cards across 3+ sources, chunked with `card_id` preservation | `ingestBatch()`, `jobs/ingestion/` |
-| **M7** | Niche & Trend Analyst | Clusters cards into named niches, calculates monthly time series (`niche_stats`), trend slopes (`rising`, `flat`, `saturated`), and gap citations | `analyzeNiches()` |
-| **M8** | Idea Generator Agents | Ideator, Gap Analyst, and Skeptic debate up to 3 rounds; every proposal cites gap evidence; defeated ideas are dropped before validation | `runIdeationDebate()` |
-| **M9** | Validation Agents | 4 parallel scorers (Demand & Pain, Competition & Differentiation, Feasibility, Risk & Learning) combining computed KB features + M10 model output | `scoreIdeaParallel()` |
-| **M10** | Scoring Model | Fine-tuned 1B–3B rubric model endpoint with JSON schema validation, 1 retry, and Gemini (`gemini-4-hydrogen`) hosted fallback | `POST /internal/score` |
-| **M10t** | Fine-Tuning Pipeline | Offline dataset curation (300+ examples, 60+ human-checked, idea-level split), QLoRA training script, and base vs fine-tuned vs hosted evaluation | `jobs/finetune/`, `eval/finetune/` |
-| **M11** | Verdict Engine | Pure deterministic rules: 4 Hard Gates, goal-weighted score, confidence abstention, sensitivity perturbation, minimal What-If solver | `POST /internal/verdict`, `POST /internal/whatif` |
-| **M12** | Critic & Guardrails | Claim-to-evidence verification, prompt-injection detection on fetched content & prompts, input validation rail, over-budget approval gate | `POST /internal/check` |
-| **M13** | AgenticOps | Trace JSONL + SQL index, deterministic trace replay, budget caps, prompt/rubric version registry, evaluation harness, drift reporting, `/api/metrics` | `POST /internal/trace`, `replayRun()`, `runEvaluationHarness()` |
-| **M14** | Platform & DevOps | Dockerfiles per module, `docker-compose.yml`, GitHub Actions PR gates, Jenkins delivery & nightly eval pipeline, Kubernetes manifests & NetworkPolicies | `.github/workflows/`, `Jenkinsfile`, `k8s/`, `services/` |
+| **M1 — UI and API gateway** | React workspace, Express routes, auth middleware, JSON validation, rate counter, SSE endpoint, static/dev frontend serving. | `server.ts`, `src/App.tsx`, `src/components/` | Integrated as one web application. |
+| **M2 — Auth, profile, persistence** | Password hashing, signed session tokens, demo account, profile validation and update, idea/version/verdict persistence. | `src/server/m2/authService.ts`, `profileService.ts` | Uses SQLite and Node crypto. Not a distributed identity or DB adapter. |
+| **M3 — Orchestrator** | Starts Discover/Validate runs; holds status, events, spend, results and subscribers; handles clarifying question and approval resumes. | `src/server/m3/orchestrator.ts` | Run objects reside in a process-local Map; no queue or durable workflow engine. |
+| **M4 — Scouts** | Hacker News Algolia and GitHub repository fetches through M5; creates offline snapshot cards when live data is unavailable. | `src/server/m4/scouts.ts` | YC is in the source type but has no live-fetch branch; it uses the snapshot fallback. |
+| **M5 — Controlled fetch** | URL scheme/host checks, common private-host rejection, per-host rate count, TTL response cache, timeout, sanitization and telemetry. | `src/server/m5/toolLayer.ts` | Not a complete SSRF/egress solution: no redirect revalidation, DNS pinning, or robots.txt implementation. |
+| **M6 / M6i — Knowledge base and ingestion** | Deterministic local seed, card/chunk persistence, de-duplication, hashed vector generation, lexical/vector ranking and RRF; evidence output. | `src/server/m6/ingestion.ts`, `knowledgeBase.ts` | SQLite local index; seed records include synthetic fixture data and example URLs. |
+| **M7 — Niche summaries** | Reads niche metadata and monthly stats, filters by name, exposes stored gaps and trend labels. | `src/server/m7/nicheAnalyst.ts` | Seeded trend values are rules/fixtures, not a live forecasting model. |
+| **M8 — Idea drafting / debate** | Builds four template-based candidate drafts from profile and retrieved evidence; logs two debate rounds; drops an oversized draft when the cited objection is supported. | `src/server/m8/ideaGenerator.ts` | Deterministic TypeScript logic, not autonomous LLM agents or a three-round debate. |
+| **M9 — Validation scorers** | Calculates features for six dimensions and calls six scoring tasks concurrently. | `src/server/m9/validationAgents.ts` | Names are agent-style roles; the feature calculations are heuristics. |
+| **M10 — Scoring integration** | Loads rubric anchors, validates score schema, supports optional `SCORER_URL` and Gemini calls, abstains on evidence-dependent dimensions with no evidence. | `src/server/m10/scoringModel.ts` | Default path uses suggested local scores; no fine-tuned model weights are bundled. |
+| **M10t — Fine-tuning experiment** | Generates a small synthetic JSONL dataset, provides QLoRA training script and a basic scorer API example. | `jobs/finetune/`, `eval/finetune/` | Not part of default application startup; dataset/result claims require independent validation. |
+| **M11 — Verdict engine** | Applies hard gates, goal weights, score thresholds, confidence abstention, 14 perturbation checks and What-If suggestions. | `src/server/m11/verdictEngine.ts`, `config/verdict-rules.json` | Deterministic function invoked in-process by the app. |
+| **M12 — Critic and guardrails** | Regex text sanitization, cited-ID checks, lexical fallback matching, risk clarification trigger and budget-approval calculation. | `src/server/m12/criticGuardrails.ts` | Narrow heuristics; not a general semantic critic or complete injection defense. |
+| **M13 — AgenticOps** | JSONL trace append/read, SQL trace index, trace replay, aggregate metrics, drift report and labelled-data evaluation. | `src/server/m13/agenticOps.ts` | Replay annotates existing trace steps; it does not rerun original tools or models. |
+| **M14 — Platform and delivery** | Dockerfiles, Compose, Kubernetes YAML, GitHub Actions, Jenkins and smoke/evaluation scripts. | `services/`, `docker-compose.yml`, `k8s/`, `.github/workflows/`, `Jenkinsfile` | Structural assets; separate service wiring and live cluster behavior are not verified. |
+
+## Important collaborations
+
+- M1 calls M2 for user/profile/idea operations and M3 for long-running
+  workflows.
+- M3 calls M8 and M6 for Discover, and M6, M9/M10, and M11 for Validate.
+- M4 calls the M5 fetch helper; successful fetched cards can be passed through
+  M6 ingestion.
+- M9 supplies six dimension scores and evidence counts to M11.
+- M11 reads rules from `config/verdict-rules.json`; it does not call an LLM.
+- M13 receives trace events from M3, summarizes SQL state, and exposes
+  operational endpoints through M1.
+
+## Naming versus current implementation
+
+The module labels originated as design boundaries. Several older design notes
+describe functionality beyond the current code (for example: a networked
+orchestrator service, distributed Redis cache, 4 scorers, trained LoRA runtime,
+or three-round debate). This table intentionally describes source behavior.
+For deployability limits, see [Deployment Architecture](deployment-architecture.md)
+and [Known Limitations](../reports/known-limitations.md).
