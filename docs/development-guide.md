@@ -6,12 +6,18 @@ Use Node.js 22+ and npm. Node 22 is important because persistence uses
 `node:sqlite`; this repository does not install a separate SQLite package.
 
 ```bash
-npm install
+npm install --legacy-peer-deps
 npm run lint
 npm test
 npm run build
 npm run dev
 ```
+
+The dependency ranges currently produce an npm peer-resolution conflict between
+the declared esbuild range and the Vite version resolved by npm. The legacy
+peer-resolution flag was required to install dependencies in the validation
+environment. No lockfile is tracked; until one is added, the GitHub workflow's
+`npm ci` command cannot install the project from a clean checkout.
 
 The development server combines Express API routes and Vite middleware on port
 3000 by default. `PORT` changes the listening port. Visit the URL printed by
@@ -70,9 +76,10 @@ connected to current scout implementations.
 - Verdict, tool-layer, critic, and AgenticOps behavior have focused tests under
   `src/server/`.
 
-The pull-request workflow also builds each `services/*/Dockerfile`, runs a
-CRITICAL-severity Trivy scan, and parses Kubernetes YAML. Those checks do not
-exercise the service-to-service runtime topology.
+The configured pull-request workflow builds each `services/*/Dockerfile`, runs
+a CRITICAL-severity Trivy scan, and parses Kubernetes YAML. Those checks do not
+exercise the service-to-service runtime topology. In the current checkout,
+`npm ci` is blocked by the missing tracked lockfile before later steps can run.
 
 ## Common troubleshooting
 
