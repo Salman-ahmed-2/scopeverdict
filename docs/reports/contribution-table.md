@@ -1,8 +1,22 @@
-# Team Contribution Table Template (Guide Section 11.2)
+# Team Contribution Table
 
-| Area | Member 1 (Name, Roll No.) | Member 2 (Name, Roll No.) |
-|---|---|---|
-| Modules owned | M1, M2, M3, M8, M11, M12 (UI, Gateway, DB, Orchestrator, Verdict Engine, Critic) | M4, M5, M6, M6i, M7, M9, M10, M10t, M13, M14 (Scouts, Tool Layer, RAG, Scoring/LoRA, AgenticOps, K8s/CI-CD) |
-| Pull requests authored / reviewed | [Fill from GitHub PR history] | [Fill from GitHub PR history] |
-| Approximate hours | [ ] | [ ] |
-| Signature | | |
+This template is intentionally unfilled. Do not infer individual ownership,
+hours, or authorship from module names, commit history, or this table. The
+project team should add verified names and contributions before submission.
+
+| Contribution area | Member 1 | Member 2 | Evidence / notes |
+|---|---|---|---|
+| Name and roll number | `[Fill in]` | `[Fill in]` | Confirm with the team. |
+| Features or modules implemented | `[Fill in]` | `[Fill in]` | List actual work, not planned assignments. |
+| Documentation / testing / deployment work | `[Fill in]` | `[Fill in]` | Include specific files or test areas where useful. |
+| Pull requests authored or reviewed | `[Fill in]` | `[Fill in]` | Link the real PRs from repository history. |
+| Approximate hours | `[Fill in]` | `[Fill in]` | Provide an estimate only if agreed and supportable. |
+| Signature / confirmation | `[Fill in]` | `[Fill in]` | Obtain consent before publishing personal details. |
+
+## Team review checklist
+
+- Verify each person's contribution with them before submission.
+- Separate implemented work from proposed work.
+- Do not publish private contact details or signatures without consent.
+- Use the repository's [Contributing Guide](../../.github/CONTRIBUTING.md) for
+  branch and pull-request conventions.

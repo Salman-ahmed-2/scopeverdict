@@ -36,12 +36,18 @@ prototype behavior as production-ready.
 ### Install, test, and launch
 
 ```bash
-npm install
+npm install --legacy-peer-deps
 npm run lint
 npm test
 npm run build
 npm run dev
 ```
+
+The current dependency ranges have a Vite/esbuild peer-version mismatch with
+some npm resolvers, so the legacy peer-resolution flag may be required. The
+repository does not currently track a `package-lock.json`; this also needs to
+be addressed before the pull-request workflow's `npm ci` step can run reliably.
+See the [known limitations](docs/reports/known-limitations.md).
 
 Open <http://localhost:3000>. Choose **Continue as Demo Student** or register an
 account. The demo route creates/loads a local demo account and sample ideas.
