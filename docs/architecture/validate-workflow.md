@@ -1,49 +1,147 @@
-# Validate Workflow Architecture
+# Validate Workflow
 
-## 1. Sequence Flow
+## Overview
 
-```mermaid
-sequenceDiagram
-    participant U as Student (M1)
-    participant O as Orchestrator (M3)
-    participant C as Critic & Guardrails (M12)
-    participant KB as Knowledge Base (M6)
-    participant S as 4 Parallel Scorers (M9+M10)
-    participant VE as Verdict Engine (M11)
-    participant Ops as AgenticOps (M13)
+Validate takes a user's project description and profile, optionally pauses for
+clarification or deep-search approval, retrieves local evidence, obtains six
+dimension scores, computes a deterministic verdict, saves a new idea/version,
+and streams progress. The orchestration and run state are held in the web
+server process; this is not a durable job queue.
 
-    U->>O: POST /api/validate (idea, deepSearch)
-    O->>C: Screen input for injection & compute budget
-    alt Clarifying question changes gate/feasibility
-        O-->>U: SSE question_required
-        U->>O: POST /api/runs/:id/answer
-    end
-    alt Deep search exceeds run budget
-        O-->>U: SSE approval_required (states estimated cost)
-        U->>O: POST /api/runs/:id/approve
-    end
-    O->>KB: Hybrid search (BM25 + vector + rerank)
-    KB-->>O: Ranked evidence items + card_ids
-    par Parallel Dimension Scoring
-        O->>S: Score Demand & Pain
-        O->>S: Score Competition & Differentiation
-        O->>S: Score Feasibility (hours, skills, compute)
-        O->>S: Score Risk & Learning Value
-    end
-    O->>VE: Compute deterministic gates, score, sensitivity, what-if
-    VE-->>O: Verdict JSON
-    O->>C: Skeptic challenge + Critic verification
-    O->>Ops: Record full trace + metrics
-    O-->>U: SSE run_complete + Verdict Card
+The primary implementation is `startValidateRun()` and
+`continueValidateRun()` in `src/server/m3/orchestrator.ts`; HTTP routes live in
+`server.ts`.
+
+## Start a run
+
+`POST /api/validate` requires authentication. The server validates the body
+with `validateIdeaInput()`:
+
+- `title`: 3–120 characters.
+- `summary` and `problem`: at least 10 characters each.
+- `estimatedHours`: defaults to 120 and must be 5–2000.
+- `customer`: defaults to “Software engineers and students”.
+- `nicheTags`: defaults to `["devtools"]` if absent or empty.
+- `riskNotes`: defaults to an empty string.
+- `deepSearch`: converted to a Boolean.
+- `skipClarify`: optional route-level Boolean, used to skip the initial
+  clarification check.
+
+The route returns HTTP `202` with `{ runId, status }`. Title, summary, and
+problem are screened before the run continues. The run is stored in the
+in-memory run Map and immediately starts its asynchronous processing.
+
+## Lifecycle and gates
+
+```text
+POST /api/validate
+   │
+   ├─ validate and screen input
+   ├─ create run; record input-rail trace step
+   ├─ clarification gate
+   │    ├─ missing riskNotes OR estimate within 15h of profile capacity
+   │    └─ status=awaiting_question → POST /api/runs/:id/answer
+   ├─ deep-search budget gate (only when deepSearch=true)
+   │    ├─ projected addition is $0.22; default budget is $0.15
+   │    └─ status=awaiting_approval → POST /api/runs/:id/approve
+   ├─ optionally scout Hacker News and ingest returned/fallback cards
+   ├─ retrieve up to 8 evidence items; apply relevance score filter
+   ├─ run six dimension scoring tasks concurrently
+   ├─ compute and persist M11 verdict and idea version
+   └─ status=completed and emit complete
 ```
 
-## 2. Deterministic Verdict Rules (M11)
-1. **Hard Gates** (checked before weighted score):
-   - `evidence`: `n_sources >= 3` and `n_platforms >= 2` -> else `INSUFFICIENT_EVIDENCE`
-   - `feasibility`: `estimated_hours <= student_total_hours * 1.1` -> else `NO-GO`
-   - `risk`: `risk_blocker === null` -> else `NO-GO`
-   - `duplicate`: `!exact_clone || differentiation >= 3.0` -> else `NO-GO`
-2. **Weighted Score** (`0–100`): `(sum(weight_i * score_i)) / 5`, where `sum(weights) === 100`.
-3. **Confidence Gate**: `0.7 * mean(dimension_confidences) + 0.3 * min(1, n_sources / 5)`. If `< 0.50`, return `INSUFFICIENT_EVIDENCE`.
-4. **Thresholds**: `score >= T_go (70)` and first 5 dimensions `>= floor (1.5)` -> `GO`; `score >= T_no (50)` or floor breach -> `PIVOT`; `score < 50` -> `NO-GO`.
-5. **Sensitivity**: Perturb each weight `+/- 20%` (redistributed proportionally) and lowest-confidence score `+/- 1.0`. Any flip marks `stability = "BORDERLINE"`.
+### Clarifying question
+
+Unless the client passes `skipClarify: true`, the workflow pauses when
+`riskNotes` is empty **or** `estimatedHours` is within 15 hours of the user's
+total available hours (`hours_per_week × weeks_available × team_size`). It asks
+whether the MVP uses private data, restricted APIs, or paid compute. The
+question's `field` is `riskNotes`; its answer is sanitized and written into
+that field before processing resumes.
+
+The current check does not ask an independent set of questions about skills,
+team composition, or every potentially missing requirement. A client can
+skip the clarification using the existing request flag.
+
+### Optional deep search and budget consent
+
+When deep search is enabled, M3 projects an additional `$0.22`. If that amount
+added to reported spend exceeds `BUDGET_DEFAULT_USD`, the run enters
+`awaiting_approval` and reports estimated total and limit. The default limit is
+`$0.15`, so a new deep-search run normally pauses.
+
+- `approve`: records the decision, runs the Hacker News scout, ingests its
+  cards, then continues with retrieval and scoring.
+- `decline`: records the decision, turns off deep search, and continues the
+  local workflow.
+
+Only the Hacker News scout is invoked by this Validate path. `POST
+/api/scouts/run` is a separate endpoint that also allows the GitHub source.
+
+## Evidence retrieval and scoring
+
+The workflow searches for the title, summary, and problem text with the first
+niche tag and a limit of eight. It uses items whose retrieval score is at least
+`0.032`; if none meet that threshold, it retains the top result (if any).
+This aims to avoid forcing irrelevant evidence while still letting the scorer
+report a low-evidence result.
+
+`runParallelValidationAgents()` computes context features and launches scoring
+requests for `demand_pain`, `competition`, `differentiation`, `feasibility`,
+`risk`, and `learning` with `Promise.all`. Evidence counts are based on
+distinct card IDs and distinct source labels in the selected results. M10 may
+use a configured scorer endpoint or hosted Gemini path; by default it returns
+validated locally suggested scores. See [Verdict Calibration](../ml/verdict-calibration.md).
+
+## Verdict and persistence
+
+M11 reads the configured thresholds, weights, and gates, then returns a
+`VerdictResult`. The idea is saved with source `own`, version 1 (or the next
+version where applicable), its evidence payload, verdict payload, and
+dimension rows. The route/API does not return a separate “declined” status:
+declining only the optional expensive work continues normal validation.
+
+Rules in `config/verdict-rules.json` currently define:
+
+- At least 3 distinct evidence cards on at least 2 source platforms.
+- Feasibility up to 110% of profile hour capacity.
+- No detected risk blocker.
+- If an exact clone is identified, differentiation must be at least 3.0.
+- Minimum confidence 0.50; goal-specific dimension weights; thresholds
+  `T_go=70`, `T_no=50`, and floor `1.5`.
+
+The exact precedence and sensitivity analysis are documented in
+[Verdict Calibration](../ml/verdict-calibration.md).
+
+## Run status, response, and events
+
+Possible run statuses are `running`, `awaiting_question`, `awaiting_approval`,
+`completed`, and `failed` (the type also reserves `declined`, but this path
+does not currently set it). `GET /api/runs/:id` returns run metadata, steps,
+pending question/approval, result fields, and error. The endpoint and SSE
+endpoint verify run ownership.
+
+SSE event names are:
+
+- `step`: trace step summary and cumulative reported spend.
+- `question_required`: clarification payload.
+- `approval_required`: approval payload and cost rationale.
+- `complete`: `validateResult` with idea ID, version, verdict, and evidence.
+- `error`: failure message.
+
+The event stream first replays buffered events for that in-memory run. On
+restart, the active run is gone even though trace files or summary rows may
+remain.
+
+## Related version actions
+
+After a verdict exists, the API provides separate actions:
+
+- `POST /api/ideas/:id/challenge` checks cited evidence and can apply a
+  dimension score/confidence penalty when supported.
+- `POST /api/ideas/:id/whatif` adjusts a score or changes estimated hours and
+  writes a new version.
+
+These are API operations outside the initial Validate run state machine; see
+the [API Reference](../technical/api-reference.md) for request shapes.
