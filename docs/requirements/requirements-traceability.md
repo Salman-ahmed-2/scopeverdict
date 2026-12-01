@@ -1,15 +1,45 @@
-# Requirements Traceability Matrix
+# Requirements Traceability
 
-| Req ID | Module(s) | Issue File | Implementation Path | Tests | Docs |
-|---|---|---|---|---|---|
-| U1 (Auth & Profile) | M1, M2 | `04-authentication.md`, `05-student-profile.md` | `src/server/m2/authService.ts`, `src/server/m2/profileService.ts`, `src/components/ProfileView.tsx` | `src/server/m2/profileService.test.ts` | `docs/technical/database-design.md` |
-| U2 (Discover) | M3, M7, M8 | `07-orchestrator.md`, `12-niche-analysis.md`, `13-idea-generation.md` | `src/server/m3/orchestrator.ts`, `src/server/m7/nicheAnalyst.ts`, `src/server/m8/ideaGenerator.ts` | `src/server/m3/orchestrator.test.ts` | `docs/architecture/discover-workflow.md` |
-| U3 (Live Stream) | M1, M3, M13 | `06-api-gateway.md`, `18-agenticops.md` | `server.ts` (`/api/runs/:id/events`), `src/components/LiveRunStream.tsx` | `src/server/m3/orchestrator.test.ts` | `docs/technical/api-reference.md` |
-| U4 (Budget Approval) | M3, M12 | `17-critic-guardrails.md` | `src/server/m12/criticGuardrails.ts`, `src/server/m3/orchestrator.ts` | `src/server/m12/criticGuardrails.test.ts` | `docs/architecture/validate-workflow.md` |
-| U5, U6, U10 (Validate & Card) | M9, M10, M11 | `14-validation-agents.md`, `15-scoring-model.md`, `16-verdict-engine.md` | `src/server/m9/validationAgents.ts`, `src/server/m10/scoringModel.ts`, `src/server/m11/verdictEngine.ts`, `src/components/VerdictCard.tsx` | `src/server/m11/verdictEngine.test.ts` | `docs/ml/verdict-calibration.md` |
-| U7 (What-If) | M11, M2 | `16-verdict-engine.md` | `src/server/m11/verdictEngine.ts`, `server.ts` (`/api/ideas/:id/whatif`) | `src/server/m11/verdictEngine.test.ts` | `docs/architecture/validate-workflow.md` |
-| U8 (Challenge) | M8, M12, M11 | `17-critic-guardrails.md` | `src/server/m12/criticGuardrails.ts`, `server.ts` (`/api/ideas/:id/challenge`) | `src/server/m12/criticGuardrails.test.ts` | `docs/architecture/validate-workflow.md` |
-| U9 (History & Compare) | M1, M2 | `05-student-profile.md`, `19-frontend-integration.md` | `src/components/CompareView.tsx`, `src/components/HistoryView.tsx` | UI verification | `docs/technical/api-reference.md` |
-| RAG & Scouts | M4, M5, M6, M6i | `08-tool-layer.md`, `09-scout-agents.md`, `10-knowledge-base.md`, `11-ingestion-pipeline.md` | `src/server/m5/toolLayer.ts`, `src/server/m4/scouts.ts`, `src/server/m6/knowledgeBase.ts`, `src/server/m6/ingestion.ts` | `src/server/m6/knowledgeBase.test.ts`, `src/server/m5/toolLayer.test.ts` | `docs/decisions/ADR-002.md`, `ADR-003.md` |
-| AgenticOps & Fine-Tuning | M10t, M13 | `18-agenticops.md`, `20-fine-tuning-pipeline.md` | `src/server/m13/agenticOps.ts`, `jobs/finetune/`, `eval/` | `src/server/m13/agenticOps.test.ts` | `docs/ml/verdict-calibration.md` |
-| Platform & K8s | M14 | `21-dockerization.md`, `22-kubernetes-deployment.md`, `23-github-actions.md`, `24-jenkins-pipeline.md` | `services/*/Dockerfile`, `k8s/`, `.github/workflows/`, `Jenkinsfile`, `docker-compose.yml` | YAML & CI checks | `docs/architecture/deployment-architecture.md` |
+This matrix points to files and tests that exist in the current checkout. A
+source path is evidence of implementation, not proof that the full user
+acceptance condition is production-ready. “Test coverage” lists focused tests
+that execute; UI and multi-route integration coverage is currently limited.
+
+| Requirement | Main implementation | UI | Focused tests / verification | Notes |
+|---|---|---|---|---|
+| **U1 Auth and profile** | `src/server/m2/authService.ts`, `src/server/m2/profileService.ts`, `src/server/schemas/contracts.ts`, `server.ts` | `src/components/AuthScreen.tsx`, `src/components/ProfileView.tsx` | No dedicated M2 tests are currently checked in. `npm run lint` and API/manual verification cover only part of the contract. | SQLite-backed local accounts; token secret must be configured for continuity across restarts. |
+| **U2 Discover** | `src/server/m3/orchestrator.ts`, `src/server/m8/ideaGenerator.ts`, `src/server/m6/knowledgeBase.ts`, `src/server/m9/validationAgents.ts`, `src/server/m11/verdictEngine.ts` | `src/components/DiscoverView.tsx` | No dedicated M3/M8 workflow test in the current tree. | The candidate generator/debate is deterministic template logic; see [Discover Workflow](../architecture/discover-workflow.md). |
+| **U3 Live progress** | `server.ts` (`/api/runs/:id`, `/events`), `src/server/m3/orchestrator.ts` | `src/components/LiveRunStream.tsx` | No dedicated SSE integration test currently checked in. | Run state and event buffer are process-local. |
+| **U4 Budget approval** | `src/server/m3/orchestrator.ts`, `src/server/m12/criticGuardrails.ts`, `server.ts` (`/approve`) | `src/components/ValidateView.tsx`, `src/components/LiveRunStream.tsx` | `src/server/m12/criticGuardrails.test.ts` | Tests cover budget comparison/guardrail helpers, not the complete browser-to-DB approval journey. |
+| **U5 Validate and clarification** | `src/server/schemas/contracts.ts`, `src/server/m3/orchestrator.ts`, `server.ts` (`/api/validate`, `/answer`) | `src/components/ValidateView.tsx` | `src/server/m11/verdictEngine.test.ts` exercises M11 input outcomes; no dedicated route/workflow integration test. | Clarification conditions and skip flag are documented in the [Validate Workflow](../architecture/validate-workflow.md). |
+| **U6 Explainable verdict** | `src/server/m9/validationAgents.ts`, `src/server/m10/scoringModel.ts`, `src/server/m11/verdictEngine.ts` | `src/components/VerdictCardView.tsx`, `src/components/VerdictBadge.tsx` | `src/server/m11/verdictEngine.test.ts` | Deterministic verdict and edge behavior are tested; real-world scoring validity is not established by unit tests. |
+| **U7 What-If and versions** | `src/server/m11/verdictEngine.ts`, `src/server/m2/profileService.ts`, `server.ts` (`/whatif`) | `src/components/VerdictCardView.tsx` | M11 tests cover counterfactual suggestions; no dedicated `/whatif` route persistence test. | The endpoint saves a new version; hours adjustments rerun the six scorer tasks. |
+| **U8 Challenge** | `src/server/m12/criticGuardrails.ts`, `src/server/m11/verdictEngine.ts`, `server.ts` (`/challenge`) | `src/components/VerdictCardView.tsx` | `src/server/m12/criticGuardrails.test.ts`, `src/server/m11/verdictEngine.test.ts` | Tests cover helper behavior; route-level versioning and evidence ownership are not fully tested. |
+| **U9 History and compare** | `src/server/m2/profileService.ts`, `server.ts` (`/ideas`, `/versions`, `/compare`) | `src/components/CompareView.tsx` | No dedicated M2/API/UI test currently checked in. | Data access filters by user in M2. |
+| **U10 Evidence insufficiency** | `src/server/m6/knowledgeBase.ts`, `src/server/m9/validationAgents.ts`, `src/server/m11/verdictEngine.ts` | `src/components/VerdictCardView.tsx` | M6 retrieval test and M11 hard-gate/confidence tests | Synthetic records and heuristic scoring constrain how the output should be interpreted. |
+| **Retrieval and ingestion** | `src/server/m6/ingestion.ts`, `src/server/m6/knowledgeBase.ts` | `src/components/KnowledgeBaseView.tsx` | `src/server/m6/knowledgeBase.test.ts` | Test asserts at least 1,500 cards and Recall@5 >= 0.75 on 20 local queries; it does not validate live data quality. |
+| **Controlled fetch and sanitization** | `src/server/m5/toolLayer.ts`, `src/server/m4/scouts.ts` | — | `src/server/m5/toolLayer.test.ts` | M5 uses allow-list and regex checks; limits and known gaps are in ADR-003. |
+| **Operational metrics and replay** | `src/server/m13/agenticOps.ts`, `server.ts` (`/api/ops/*`) | `src/components/AgenticOpsView.tsx` | `src/server/m13/agenticOps.test.ts` | Replay presents recorded steps with adjusted telemetry; it does not re-execute external calls. |
+| **Build and delivery** | `.github/workflows/pr-checks.yml`, `services/`, `docker-compose.yml`, `k8s/`, `Jenkinsfile` | — | CI typecheck/build/tests, image build/security scan, YAML parse | CI validates artifacts; it does not prove cluster connectivity or DB/cache integration. |
+
+## Test inventory
+
+The current test files are:
+
+- `src/server/m5/toolLayer.test.ts`
+- `src/server/m6/knowledgeBase.test.ts`
+- `src/server/m11/verdictEngine.test.ts`
+- `src/server/m12/criticGuardrails.test.ts`
+- `src/server/m13/agenticOps.test.ts`
+
+`npm run lint` runs the TypeScript compiler without emitting output.
+`npm test` invokes Node's test runner through `tsx`. The GitHub Actions workflow
+uses explicit selections for focused tests and separately builds the frontend
+and service images.
+
+## Change checklist
+
+When modifying a requirement, update its implementation row and relevant
+contract/workflow page. Add a focused automated test when a change introduces
+new behavior or fixes a bug; do not mark behavior as complete solely because a
+deployment manifest or design file mentions it.
