@@ -33,13 +33,14 @@ migrations, configuration, rubrics, prompts, evaluation assets, and docs.
 
 ### Module-specific image builds
 
-`services/orchestrator`, `tools`, `kb`, `verdict`, and `agentops` Dockerfiles
-copy selected TypeScript module directories and start those files with `tsx`.
-Those module files are library implementations, not standalone HTTP services
-with request listeners. `services/scorer` starts a FastAPI example that returns
-a fixed rubric-style score; it does not load a trained adapter. These images
-should be treated as build artifacts for an incomplete decomposition, not as
-an independently validated cluster stack.
+`services/orchestrator`, `tools`, `kb`, and `agentops` Dockerfiles copy selected
+TypeScript module directories and start those files with `tsx`; the verdict
+image bundles its TypeScript module at build time. Those module files are
+library implementations, not standalone HTTP services with request listeners.
+`services/scorer` starts a FastAPI example that returns a fixed rubric-style
+score; it does not load a trained adapter. These images should be treated as
+build artifacts for an incomplete decomposition, not as an independently
+validated cluster stack.
 
 ## Kubernetes manifests
 
