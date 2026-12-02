@@ -12,7 +12,7 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-      - run: npm ci
+      - run: npm ci --legacy-peer-deps
       - run: npm run lint
       - run: npm run build
       - name: Run Deterministic Verdict Engine & Guardrail Tests
@@ -30,7 +30,7 @@ jobs:
       - name: Build Image (${{ matrix.service }})
         run: docker build -t scopeverdict-${{ matrix.service }}:${{ github.sha }} -f services/${{ matrix.service }}/Dockerfile .
       - name: Trivy Vulnerability Scan
-        uses: aquasecurity/trivy-action@0.24.0
+        uses: aquasecurity/trivy-action@v0.24.0
         with:
           image-ref: "scopeverdict-${{ matrix.service }}:${{ github.sha }}"
           exit-code: "1"
