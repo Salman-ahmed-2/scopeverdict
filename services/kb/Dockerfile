@@ -7,6 +7,7 @@ COPY src/server/db ./src/server/db
 COPY migrations ./migrations
 
 FROM node:22-alpine
+RUN npm install --global npm@12.2.3
 RUN addgroup -S app && adduser -S app -G app
 WORKDIR /app
 COPY --from=build /app /app
