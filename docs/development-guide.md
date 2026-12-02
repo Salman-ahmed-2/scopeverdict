@@ -1,0 +1,125 @@
+# Development Guide
+
+## Prerequisites and first run
+
+Use Node.js 22+ and npm. Node 22 is important because persistence uses
+`node:sqlite`; this repository does not install a separate SQLite package.
+
+```bash
+npm install --legacy-peer-deps
+npm run lint
+npm test
+npm run build
+npm run dev
+```
+
+The dependency ranges currently produce an npm peer-resolution conflict between
+the declared esbuild range and the Vite version resolved by npm. The legacy
+peer-resolution flag was required to install dependencies in the validation
+environment. No lockfile is tracked; until one is added, the GitHub workflow's
+`npm ci` command cannot install the project from a clean checkout.
+
+The development server combines Express API routes and Vite middleware on port
+3000 by default. `PORT` changes the listening port. Visit the URL printed by
+the server and sign in with the demo button or register a local account.
+
+There is no required model API key for the normal local workflow. Without a
+configured remote scorer, `src/server/m10/scoringModel.ts` validates and returns
+the locally suggested rubric scores. Gemini is an optional hosted fallback;
+`SCORER_URL` is an optional HTTP scoring integration.
+
+## Startup and local state
+
+`server.ts` initializes the database and runs two setup paths before listening:
+
+1. `getDb()` creates `data/scopeverdict.db` if it is missing, enables SQLite
+   WAL and foreign keys, and executes `migrations/001_initial.sql`.
+2. `ensureSeedKnowledgeBase()` checks for at least 1,500 cards and inserts its
+   deterministic offline snapshot when the database contains fewer.
+3. `seedDemoBaselineIdeas()` ensures the demo account has representative ideas
+   on first use.
+
+User/profile/idea and knowledge-base records live in SQLite. Trace step records
+are appended to `traces/<run_id>.jsonl`; summary rows are stored in
+`traces_index`. The application cache and active run objects live only in
+process memory. Restarting the process therefore clears cache contents and
+active run state, although SQLite rows and trace files remain.
+
+Do not delete or replace the checked-in database as a casual troubleshooting
+step: it may contain local data. If a clean fixture is needed, make a separately
+named copy and point a test harness at that copy rather than modifying user data.
+
+## Environment configuration
+
+Copy `.env.example` to `.env` for optional local settings and keep `.env`
+untracked. The most relevant variables are:
+
+- `SESSION_SECRET`: stable HMAC signing key. The generated default is ephemeral,
+  so demo and login tokens expire effectively at process restart.
+- `BUDGET_DEFAULT_USD`: approval threshold for requested deep search.
+- `GEMINI_API_KEY`: hosted fallback scorer credential.
+- `SCORER_URL`: optional HTTP scorer base URL; the application appends `/score`.
+- `GITHUB_TOKEN`: optional credential for GitHub scout rate limits.
+
+`DATABASE_URL` and `REDIS_URL` are documented placeholders, not active adapter
+switches. The current backend continues to use SQLite and the local in-memory
+cache. The Product Hunt and Reddit credential names in `.env.example` are not
+connected to current scout implementations.
+
+## Tests and build
+
+- `npm run lint` is the project TypeScript check (`tsc --noEmit`).
+- `npm test` invokes Node's built-in test runner through `tsx`.
+- `npm run build` checks/builds the browser bundle; it is not a backend type
+  check, so run lint separately.
+- The knowledge-base test seeds data and checks a 20-query Recall@5 minimum.
+- Verdict, tool-layer, critic, and AgenticOps behavior have focused tests under
+  `src/server/`.
+
+The configured pull-request workflow builds each `services/*/Dockerfile`, runs
+a CRITICAL-severity Trivy scan, and parses Kubernetes YAML. Those checks do not
+exercise the service-to-service runtime topology. In the current checkout,
+`npm ci` is blocked by the missing tracked lockfile before later steps can run.
+
+## Common troubleshooting
+
+### Node reports that `node:sqlite` is unavailable
+
+Check `node --version`; use Node 22 or newer and rerun the server.
+
+### Port 3000 is already occupied
+
+Set `PORT` to an available port in `.env` or the shell environment, then restart.
+
+### Login tokens stop working after a restart
+
+Set a stable `SESSION_SECRET`. If it is unset, the server generates a fresh
+random secret at startup, invalidating prior signed tokens.
+
+### Gemini or live GitHub requests do not work
+
+Confirm the relevant optional key is present in the server environment and that
+the target endpoint is available. Local scoring and offline snapshot records
+are the intended credential-free fallback paths. Do not paste credentials into
+logs, issues, or commits.
+
+### Readiness fails
+
+`GET /api/ready` runs knowledge-base statistics queries. Check the server error
+output and confirm the SQLite database can be opened and initialized from the
+repository root, where `migrations/001_initial.sql` is expected.
+
+### A run is no longer available after restarting
+
+Active runs are held in a module-level Map. Persisted traces and run summaries
+may still exist, but the live run state is not restored from them.
+
+## Contribution checklist
+
+1. Keep the change scoped and update relevant documentation with behavior
+   changes.
+2. Run `npm run lint`, the smallest relevant test selection, and `npm run build`
+   for UI or shared-contract changes.
+3. Do not claim that deployment assets, benchmark numbers, or model weights have
+   been executed unless you actually ran and recorded that validation.
+4. Open a branch-based pull request; do not push directly to `main`.

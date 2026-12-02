@@ -1,16 +1,19 @@
 FROM node:22-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json* ./
-RUN if [ -f package-lock.json ]; then npm ci --ignore-scripts; else npm install --ignore-scripts; fi
+RUN if [ -f package-lock.json ]; then npm ci --legacy-peer-deps --ignore-scripts; else npm install --legacy-peer-deps --ignore-scripts; fi
 COPY . .
 RUN npm run build
 
 FROM node:22-alpine
+RUN npm install --global npm@12.2.3
 RUN addgroup -S app && adduser -S app -G app
 WORKDIR /app
 COPY --from=build /app/package.json ./package.json
+COPY --from=build /app/package-lock.json ./package-lock.json
+RUN npm ci --omit=dev --legacy-peer-deps --ignore-scripts \
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 COPY --from=build /app/dist ./dist
-COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/server.ts ./server.ts
 COPY --from=build /app/src/server ./src/server
 COPY --from=build /app/config ./config

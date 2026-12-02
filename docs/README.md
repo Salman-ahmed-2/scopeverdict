@@ -1,38 +1,75 @@
-# ScopeVerdict Documentation Index
+# ScopeVerdict Documentation
 
-**Project:** Idea Generator with Go / No-Go (NUCES CS4032 Software Construction & Development)  
-**Status:** Active Development — Documentation-First Architecture
+This documentation describes the repository as it exists today. The project is
+an academic prototype: the modular names (M1–M14) describe responsibilities in
+one TypeScript application, not a fully connected microservice deployment.
+Implementation notes call out where checked-in deployment or ML assets are
+examples rather than a running production system.
 
----
+## Start here
 
-## Documentation Map
+- [Project README](../README.md) — prerequisites, commands, environment options,
+  feature summary, and repository map.
+- [Development Guide](development-guide.md) — local startup, tests, persistence,
+  environment configuration, and troubleshooting.
+- [Known Limitations](reports/known-limitations.md) — important gaps and
+  prototype constraints.
+- [Implementation Status](reports/implementation-status.md) — source-backed
+  summary of what runs in the current app.
 
-### Architecture (`docs/architecture/`)
-- [System Overview](architecture/system-overview.md) — High-level M1–M14 topology, trust boundaries, and runtime architecture.
-- [Module Responsibilities](architecture/module-responsibilities.md) — Contracts and boundaries for M1 through M14, M6i, and M10t.
-- [Discover Workflow](architecture/discover-workflow.md) — End-to-end Discover pipeline and 3-round Skeptic/Critic debate loop.
-- [Validate Workflow](architecture/validate-workflow.md) — End-to-end Validate pipeline, parallel scoring, and deterministic M11 decision flow.
-- [Deployment Architecture](architecture/deployment-architecture.md) — Kubernetes `idea-validator` namespace topology, NetworkPolicy, and CI/CD flow.
+## Architecture
 
-### Requirements (`docs/requirements/`)
-- [Functional Requirements](requirements/functional-requirements.md) — U1–U10 user capabilities and module-level functional guarantees.
-- [Requirements Traceability](requirements/requirements-traceability.md) — Requirement -> Module -> Issue -> Implementation -> Tests -> Docs matrix.
+- [System Overview](architecture/system-overview.md) — runtime topology,
+  boundaries, data flow, and operational assumptions.
+- [Module Responsibilities](architecture/module-responsibilities.md) — M1–M14
+  mapping to files and implementation maturity.
+- [Discover Workflow](architecture/discover-workflow.md) — idea generation,
+  evidence lookup, debate, scoring, and persistence.
+- [Validate Workflow](architecture/validate-workflow.md) — run lifecycle,
+  clarification and approval pauses, evidence, scoring, and final verdict.
+- [Deployment Architecture](architecture/deployment-architecture.md) — what
+  Docker Compose, container builds, and Kubernetes manifests currently do and
+  what remains unverified.
 
-### Technical Specifications (`docs/technical/`)
-- [Database Design](technical/database-design.md) — Relational schema (`users`, `profiles`, `ideas`, `idea_versions`, `verdicts`, `dimension_scores`, `cards`, `chunks`, `traces_index`).
-- [API Reference](technical/api-reference.md) — Public M1 REST + SSE endpoints and internal M5/M6/M10/M11/M12/M13 contracts.
-- [Data Schemas](technical/data-schemas.md) — Canonical JSON contracts for Idea Card, Student Profile, Evidence Item, Dimension Score, Verdict, and Trace Record.
+## Requirements and contracts
 
-### Modules (`docs/modules/`)
-Detailed design specifications for M1–M14, M6i, and M10t.
+- [Functional Requirements](requirements/functional-requirements.md) — user
+  capabilities and their current implementation status.
+- [Requirements Traceability](requirements/requirements-traceability.md) —
+  requirements mapped to real source files and existing tests.
+- [API Reference](technical/api-reference.md) — implemented `/api` endpoints,
+  authentication, request shapes, and run events.
+- [Data Schemas](technical/data-schemas.md) — TypeScript contracts and sample
+  payloads.
+- [Database Design](technical/database-design.md) — SQLite tables, ownership,
+  versioning, traces, and migration limitations.
 
-### Decisions (`docs/decisions/`)
-- [ADR-001: Deterministic Verdict Engine (M11) Without LLM Decision-Making](decisions/ADR-001.md)
-- [ADR-002: Hybrid BM25 + Vector Search with RRF Reranking (M6)](decisions/ADR-002.md)
-- [ADR-003: Single Controlled Egress via M5 Tool Layer & Injection Sanitizer](decisions/ADR-003.md)
-- [ADR-004: Dual-Target Persistence (SQLite Local Preview + Postgres K8s Migration Parity)](decisions/ADR-004.md)
+## Scoring and decisions
 
-### ML, DevOps, Testing & Reports
-- `docs/ml/` — Dataset preparation, QLoRA fine-tuning pipeline, evaluation metrics, rubrics, and verdict calibration.
-- `docs/devops/` — Dockerfiles, Kubernetes manifests, NetworkPolicy verification, GitHub Actions, and Jenkins delivery pipeline.
-- `docs/reports/` — Live [Implementation Status](reports/implementation-status.md), [AI Usage Log](reports/ai-usage-log.md), [Contribution Table](reports/contribution-table.md), and [Known Limitations](reports/known-limitations.md).
+- [Verdict Calibration](ml/verdict-calibration.md) — configured weights,
+  thresholds, gates, sensitivity analysis, scorer fallback behavior, and
+  evaluation caveats.
+- [ADR-001: Deterministic Verdict Engine](decisions/ADR-001.md)
+- [ADR-002: Local Hybrid Retrieval](decisions/ADR-002.md)
+- [ADR-003: Controlled External Fetching](decisions/ADR-003.md)
+- [ADR-004: SQLite Persistence](decisions/ADR-004.md)
+
+## Reports and working agreements
+
+- [AI Usage Log](reports/ai-usage-log.md)
+- [Contribution Table](reports/contribution-table.md)
+- [Contributing and Git Workflow](../.github/CONTRIBUTING.md)
+
+## How to keep these docs accurate
+
+When behavior changes, update the closest contract or workflow page in the same
+change. Prefer implementation paths and executable test references over
+unverified claims. In particular:
+
+- Treat values in configuration as defaults, not as evidence of production
+  deployment.
+- Distinguish the in-process application from the aspirational service topology.
+- Label generated fixtures, synthetic training examples, and recorded benchmark
+  results as such.
+- Do not document an endpoint, environment variable, service connection, or
+  test as implemented unless the current source path supports that statement.
