@@ -30,7 +30,7 @@ jobs:
       - name: Build Image (${{ matrix.service }})
         run: docker build -t scopeverdict-${{ matrix.service }}:${{ github.sha }} -f services/${{ matrix.service }}/Dockerfile .
       - name: Trivy Vulnerability Scan
-        uses: aquasecurity/trivy-action@0.24.0
+        uses: aquasecurity/trivy-action@v0.24.0
         with:
           image-ref: "scopeverdict-${{ matrix.service }}:${{ github.sha }}"
           exit-code: "1"
