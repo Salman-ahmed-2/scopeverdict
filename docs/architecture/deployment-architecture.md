@@ -42,6 +42,11 @@ score; it does not load a trained adapter. These images should be treated as
 build artifacts for an incomplete decomposition, not as an independently
 validated cluster stack.
 
+Node runtime image stages install npm 12.2.3 because the npm bundled in the
+Node 22 Alpine base image contains a critical vulnerable `cross-spawn` release.
+The root esbuild dependency matches Vite's supported peer range, so npm can
+resolve the image dependencies without bypassing peer checks.
+
 ## Kubernetes manifests
 
 The `idea-validator` namespace includes manifests for a gateway deployment and
