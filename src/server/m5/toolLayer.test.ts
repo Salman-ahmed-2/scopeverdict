@@ -7,6 +7,8 @@ test('M5 Tool Layer blocks SSRF loopback, metadata, private IPs, and unapproved 
   assert.equal(validateToolUrl('http://169.254.169.254/latest/meta-data/').ok, false);
   assert.equal(validateToolUrl('http://localhost:3000/api/metrics').ok, false);
   assert.equal(validateToolUrl('https://10.0.0.5/secret').ok, false);
+  assert.equal(validateToolUrl('https://[::1]/secret').ok, false);
+  assert.equal(validateToolUrl('https://[fc00::1]/secret').ok, false);
   assert.equal(validateToolUrl('https://evil-scraper.example.com/page').ok, false);
 
   assert.equal(validateToolUrl('https://hn.algolia.com/api/v1/search?query=devtools').ok, true);

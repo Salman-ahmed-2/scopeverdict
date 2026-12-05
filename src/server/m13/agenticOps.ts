@@ -61,6 +61,15 @@ export function upsertTraceIndex(params: {
   );
 }
 
+export function traceBelongsToUser(runId: string, userId: string): boolean {
+  const safeId = path.basename(runId);
+  if (safeId !== runId) return false;
+  const row = getDb()
+    .prepare('SELECT user_id FROM traces_index WHERE run_id = ?')
+    .get(safeId) as { user_id: string } | undefined;
+  return row?.user_id === userId;
+}
+
 export function readRunTrace(runId: string): TraceRecord[] {
   const safeId = path.basename(runId);
   const filePath = path.resolve(TRACES_DIR, `${safeId}.jsonl`);

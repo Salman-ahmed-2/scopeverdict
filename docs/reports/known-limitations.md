@@ -47,10 +47,11 @@ production-grade.
 
 ## Safety and external integrations
 
-12. **M5 is not a complete SSRF defense.** Redirect targets are not revalidated,
-    DNS is not pinned, IPv6/alternate IP forms are not comprehensively blocked,
-    and `robots.txt` is not implemented. Use an egress proxy/firewall and
-    network-level controls for production.
+12. **M5 is not a complete SSRF defense.** DNS is not pinned, response-size
+    controls are incomplete, alternate IP encodings may evade local parsing,
+    and `robots.txt` is not implemented. Redirect targets are revalidated
+    through the allow-list and private-host checks. Use an egress proxy/firewall
+    and network-level controls for production.
 13. **Injection filtering is regex-based.** It catches a small set of patterns
     and strips raw HTML tags; it cannot guarantee safe treatment of arbitrary
     prompt or document content.
@@ -63,9 +64,10 @@ production-grade.
 
 ## Build and deployment
 
-16. **No committed package lock.** The GitHub workflow invokes `npm ci`, which
-    requires a lockfile; none is tracked in the current repository. Local
-    installation may also encounter a Vite/esbuild peer dependency conflict.
+16. **Dependency resolution is sensitive to peer ranges.** A committed lockfile
+    is present, while CI and container installs use `--legacy-peer-deps`.
+    Revisit the Vite/esbuild ranges and remove the compatibility flag when the
+    dependency graph is fully aligned.
 17. **Container/service split is incomplete.** Module Dockerfiles invoke
     library files that do not expose the HTTP interfaces expected of services.
     Gateway code does not call the separately declared services.
