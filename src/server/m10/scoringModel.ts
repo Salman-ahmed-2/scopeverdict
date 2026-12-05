@@ -20,6 +20,12 @@ interface RubricsFile {
 }
 
 const RUBRICS_PATH = path.resolve(process.cwd(), 'rubrics', 'rubrics.json');
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+
+function getGeminiModel(): string {
+  const configured = process.env.GEMINI_MODEL?.trim();
+  return configured || DEFAULT_GEMINI_MODEL;
+}
 
 export function loadRubrics(): RubricsFile {
   return JSON.parse(fs.readFileSync(RUBRICS_PATH, 'utf8')) as RubricsFile;
@@ -97,7 +103,7 @@ async function callHostedGeminiScorer(
 
   try {
     const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model: getGeminiModel(),
       contents: prompt,
       config: {
         systemInstruction:
@@ -270,7 +276,7 @@ export async function scoreDimensionWithModel(req: ScorerRequest): Promise<Score
           features: req.features,
           reason: parsed.reason,
           rubric_version: rubric.rubric_version,
-          model: 'gemini-4-hydrogen',
+          model: getGeminiModel(),
         });
         if (check.ok) {
           return {

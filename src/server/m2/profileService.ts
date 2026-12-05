@@ -112,62 +112,75 @@ export function saveNewIdeaVersion(
   const now = new Date().toISOString();
   const ideaId = existingIdeaId || `idea_${crypto.randomUUID().slice(0, 8)}`;
 
-  let nextVersion = 1;
-  if (existingIdeaId) {
-    const maxRow = db
-      .prepare('SELECT COALESCE(MAX(version), 0) AS max_v FROM idea_versions WHERE idea_id = ?')
-      .get(existingIdeaId) as { max_v: number };
-    nextVersion = (maxRow?.max_v || 0) + 1;
-  } else {
+  db.exec('BEGIN');
+  try {
+    let nextVersion = 1;
+    if (existingIdeaId) {
+      const ownedIdea = db
+        .prepare('SELECT id FROM ideas WHERE id = ? AND user_id = ?')
+        .get(existingIdeaId, userId) as { id: string } | undefined;
+      if (!ownedIdea) {
+        throw new Error('Idea not found or not owned by the authenticated user.');
+      }
+      const maxRow = db
+        .prepare('SELECT COALESCE(MAX(version), 0) AS max_v FROM idea_versions WHERE idea_id = ?')
+        .get(existingIdeaId) as { max_v: number };
+      nextVersion = (maxRow?.max_v || 0) + 1;
+    } else {
+      db.prepare(
+        'INSERT INTO ideas (id, user_id, title, source, created_at) VALUES (?, ?, ?, ?, ?)'
+      ).run(ideaId, userId, ideaPayload.title, source, now);
+    }
+
+    const versionId = `ver_${crypto.randomUUID().slice(0, 8)}`;
+    const finalizedVerdict: VerdictResult = {
+      ...verdict,
+      idea_id: ideaId,
+      version: nextVersion,
+    };
+
     db.prepare(
-      'INSERT INTO ideas (id, user_id, title, source, created_at) VALUES (?, ?, ?, ?, ?)'
-    ).run(ideaId, userId, ideaPayload.title, source, now);
-  }
+      'INSERT INTO idea_versions (id, idea_id, version, text_json, created_at) VALUES (?, ?, ?, ?, ?)'
+    ).run(versionId, ideaId, nextVersion, JSON.stringify(ideaPayload), now);
 
-  const versionId = `ver_${crypto.randomUUID().slice(0, 8)}`;
-  const finalizedVerdict: VerdictResult = {
-    ...verdict,
-    idea_id: ideaId,
-    version: nextVersion,
-  };
-
-  db.prepare(
-    'INSERT INTO idea_versions (id, idea_id, version, text_json, created_at) VALUES (?, ?, ?, ?, ?)'
-  ).run(versionId, ideaId, nextVersion, JSON.stringify(ideaPayload), now);
-
-  const verdictId = `vrd_${crypto.randomUUID().slice(0, 8)}`;
-  db.prepare(
-    `INSERT INTO verdicts (id, version_id, run_id, verdict, stability, score, confidence, payload_json, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    verdictId,
-    versionId,
-    finalizedVerdict.run_id,
-    finalizedVerdict.verdict,
-    finalizedVerdict.stability,
-    finalizedVerdict.score,
-    finalizedVerdict.confidence,
-    JSON.stringify(finalizedVerdict),
-    now
-  );
-
-  const insertDim = db.prepare(
-    `INSERT INTO dimension_scores (id, verdict_id, dimension, score, confidence, evidence_json, reason)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  );
-  for (const ds of finalizedVerdict.scores) {
-    insertDim.run(
-      `ds_${crypto.randomUUID().slice(0, 8)}`,
+    const verdictId = `vrd_${crypto.randomUUID().slice(0, 8)}`;
+    db.prepare(
+      `INSERT INTO verdicts (id, version_id, run_id, verdict, stability, score, confidence, payload_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
       verdictId,
-      ds.dimension,
-      ds.score,
-      ds.confidence,
-      JSON.stringify(ds.evidence_ids),
-      ds.reason
+      versionId,
+      finalizedVerdict.run_id,
+      finalizedVerdict.verdict,
+      finalizedVerdict.stability,
+      finalizedVerdict.score,
+      finalizedVerdict.confidence,
+      JSON.stringify(finalizedVerdict),
+      now
     );
-  }
 
-  return { ideaId, version: nextVersion, versionId, verdict: finalizedVerdict };
+    const insertDim = db.prepare(
+      `INSERT INTO dimension_scores (id, verdict_id, dimension, score, confidence, evidence_json, reason)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const ds of finalizedVerdict.scores) {
+      insertDim.run(
+        `ds_${crypto.randomUUID().slice(0, 8)}`,
+        verdictId,
+        ds.dimension,
+        ds.score,
+        ds.confidence,
+        JSON.stringify(ds.evidence_ids),
+        ds.reason
+      );
+    }
+
+    db.exec('COMMIT');
+    return { ideaId, version: nextVersion, versionId, verdict: finalizedVerdict };
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 export function listUserIdeas(userId: string): Array<{

@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendTraceRecord, replayRunFromTrace, runEvaluationHarness } from './agenticOps';
+import { getDb } from '../db/database';
+import {
+  appendTraceRecord,
+  replayRunFromTrace,
+  runEvaluationHarness,
+  traceBelongsToUser,
+  upsertTraceIndex,
+} from './agenticOps';
 
 test('M13 Evaluation harness achieves high agreement with zero False-GOs on expert NO-GO ideas', () => {
   const evalOut = runEvaluationHarness();
@@ -36,4 +43,22 @@ test('M13 Trace JSONL append and deterministic replay work offline', () => {
   assert.equal(replay.ok, true);
   assert.ok(replay.replayed_steps >= 1);
   assert.equal(replay.deterministic_verdict_verified, true);
+});
+
+test('M13 trace ownership rejects other users', () => {
+  const runId = 'run_unit_owner_check';
+  upsertTraceIndex({
+    run_id: runId,
+    user_id: 'u_owner',
+    workflow: 'validate',
+    cost_usd: 0,
+    latency_ms: 1,
+    status: 'completed',
+  });
+
+  assert.equal(traceBelongsToUser(runId, 'u_owner'), true);
+  assert.equal(traceBelongsToUser(runId, 'u_other'), false);
+  assert.equal(traceBelongsToUser('../outside', 'u_owner'), false);
+
+  getDb().prepare('DELETE FROM traces_index WHERE run_id = ?').run(runId);
 });
