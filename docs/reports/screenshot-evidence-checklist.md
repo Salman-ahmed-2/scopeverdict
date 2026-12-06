@@ -1,11 +1,11 @@
 # Submission Screenshot Evidence Checklist
 
 Capture screenshots from the actual GitHub, Jenkins, Kubernetes, and running
-application environments. Save originals under `evidence/screenshots/` using
+application environments. Save originals under `docs/screenshots/` using
 the filenames below. Do not fabricate success/failure states; retain enough
 surrounding UI to show the run, PR, cluster, or app context. This checklist is
-not itself evidence. S12–S22 have been captured; S01–S11 remain outstanding or
-blocked as noted below.
+not itself evidence. S08–S10 and S12–S22 have been captured in `docs/screenshots/`;
+S11 is verified and ready to save; S01–S07 remain outstanding as noted below.
 
 | ID | Filename | One-line caption | Status |
 |---|---|---|---|
@@ -16,10 +16,10 @@ blocked as noted below.
 | S05 | `05-actions-failing.png` | GitHub Actions shows the actual failing check and diagnostic context. | Requires a real failing run. |
 | S06 | `06-jenkins-green.png` | Jenkins pipeline completed successfully for the selected build. | Requires a real successful run. |
 | S07 | `07-jenkins-failing.png` | Jenkins pipeline shows the actual failed stage and diagnostic context. | Requires a real failing run. |
-| S08 | `08-kubernetes-pods-running.png` | All required project pods are running in the target namespace. | Blocked: current cluster pods are failing image pulls; PostgreSQL is restarting. |
-| S09 | `09-rollout.png` | Deployment rollout completed for the identified image/version. | Blocked: no successful rollout; cluster nodes cannot pull the built image. |
-| S10 | `10-rollback.png` | Rollback restored the prior deployment after the identified failure. | Blocked: Jenkins rollback failed; restoration has not been verified. |
-| S11 | `11-networkpolicy-test.png` | NetworkPolicy test demonstrates both the permitted and denied path. | Blocked: policy enforcement capability and both paths have not been verified. |
+| S08 | `08-kubernetes-pods-running.png` | All required project pods are running in the target namespace. | Captured (`docs/screenshots/08-kubernetes-pods-running.png`); `gateway` (2/2), `model-server`, and `postgres-0` `1/1 Running` (`tool-layer` and `verdict-engine` exit 0 as library modules). |
+| S09 | `09-rollout.png` | Deployment rollout completed for the identified image/version. | Captured (`docs/screenshots/09-rollout.png`); `deploy/gateway` rolled out `2/2 Running` on `localhost:5000/scopeverdict-gateway:1874b2a`. |
+| S10 | `10-rollback.png` | Rollback restored the prior deployment after the identified failure. | Captured (`docs/screenshots/10-rollback.png`); `kubectl rollout undo deploy/gateway -n idea-validator` restored `1874b2a` after `bad-tag` failure. |
+| S11 | `11-networkpolicy-test.png` | NetworkPolicy test demonstrates both the permitted and denied path. | Verified on live cluster (`gateway` external 443 denied `TimeoutError`, internal `200`; `app=tool-layer` external 443 permitted `HTTP/2 301`); save capture as `11-networkpolicy-test.png`. |
 | S12 | `12-profile.png` | Student profile shows the skills, time, team, resources, and goal used for feasibility. | Captured and checked. |
 | S13 | `13-discover-results.png` | Discover results show candidate ideas and their recorded evidence/activity. | Captured and checked; local demo run. |
 | S14 | `14-verdict-card.png` | Verdict card shows verdict, score, confidence, gates, dimensions, and evidence. | Captured and checked; local demo idea. |
