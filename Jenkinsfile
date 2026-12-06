@@ -26,7 +26,7 @@ pipeline {
     }
     stage('Push Images') {
       steps {
-        sh './scripts/push_images.sh ${TAG}'
+        sh 'bash ./scripts/push_images.sh ${TAG}'
       }
     }
     stage('Deploy to Test Cluster') {
@@ -46,7 +46,7 @@ pipeline {
     stage('Smoke Test') {
       steps {
         withCredentials([file(credentialsId: 'kubeconfig-test', variable: 'KUBECONFIG')]) {
-          sh './scripts/smoke_test.sh'
+          sh 'bash ./scripts/smoke_test.sh'
         }
       }
     }
@@ -57,7 +57,7 @@ pipeline {
           sh '''
             kubectl delete job eval-harness -n ${NAMESPACE} --ignore-not-found
             kubectl apply -f k8s/cronjobs-and-eval.yaml
-            ./scripts/check_eval.sh
+            bash ./scripts/check_eval.sh
           '''
         }
       }
@@ -66,7 +66,9 @@ pipeline {
   post {
     failure {
       echo 'Pipeline failed — halting promotion and triggering rollback if deployed.'
-      sh 'kubectl rollout undo deploy/gateway -n ${NAMESPACE} || true'
+      withCredentials([file(credentialsId: 'kubeconfig-test', variable: 'KUBECONFIG')]) {
+        sh 'kubectl rollout undo deploy/gateway -n ${NAMESPACE} || true'
+      }
     }
   }
 }
