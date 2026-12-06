@@ -8,8 +8,11 @@ RUN useradd -m app
 WORKDIR /app
 COPY --from=build /install /usr/local
 COPY jobs/finetune/serve_scorer.py ./serve_scorer.py
-ENV SCORER_ADAPTER_PATH=/models/scorer-lora-m10 \
+ENV HF_HOME=/models/hf-cache \
+    SCORER_ADAPTER_PATH=/models/scorer-lora-m10 \
     SCORER_BASE_MODEL=Qwen/Qwen2.5-1.5B-Instruct
+RUN mkdir -p /models/hf-cache \
+    && chown -R app:app /models
 USER app
 EXPOSE 8004
 CMD ["uvicorn", "serve_scorer:app", "--host", "0.0.0.0", "--port", "8004"]

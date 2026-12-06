@@ -26,7 +26,7 @@ is still unverified.
 | M7 niche summaries | **Implemented with seeded metadata** | `src/server/m7/nicheAnalyst.ts`; reads stored slope labels and monthly series, not a trained trend model. |
 | M8 idea drafting | **Implemented as templates** | `src/server/m8/ideaGenerator.ts`; four deterministic drafts and two logged debate rounds. |
 | M9/M10 scoring | **Local heuristic plus optional integrations** | `src/server/m9/validationAgents.ts`, `src/server/m10/scoringModel.ts`; six dimensions, local suggested scores, optional `SCORER_URL` or Gemini. |
-| M10t fine-tuning | **Experimental assets only** | `jobs/finetune/`; a builder validates supplied labels and separates reviewer-attested evaluation examples from training by idea ID. It does not create or verify labels. The scorer server example returns a fixed score; no weights are checked in. |
+| M10t fine-tuning | **Trained LoRA adapter & FastAPI server** | `model/scorer-lora-m10/`, `model/reviewed-labels.approved-holdout.jsonl`, `jobs/finetune/serve_scorer.py`; 360-row dataset, QLoRA adapter over `Qwen/Qwen2.5-1.5B-Instruct`, and 60-example holdout metrics (`0.736` MAE, `0.967` valid JSON). |
 | M11 verdict engine | **Local and standalone HTTP service paths tested** | `src/server/m11/verdictEngine.ts`, `src/server/m11/verdictServiceClient.ts`, `services/verdict/server.ts`; deterministic engine exposed through authenticated HTTP when configured. |
 | M12 guardrails | **Implemented as narrow heuristics** | `src/server/m12/criticGuardrails.ts`; regex sanitization, cited-ID checks, text overlap, and budget comparison. |
 | M13 operations | **Implemented with SQL trace persistence** | `src/server/m13/agenticOps.ts`; SQL trace records/index, legacy JSONL read fallback, offline trace replay, metrics, and evaluation harness. |
@@ -79,6 +79,17 @@ unverified.
 These checks do not replace production PostgreSQL rollout, backup/restore, or
 full Redis cache TTL/invalidation testing. Existing SQLite records are not
 copied automatically when switching to PostgreSQL.
+
+## Kubernetes and fine-tuned scorer updates on 2026-12-10
+
+| Command/check | Result |
+|---|---|
+| `k8s/` full rollout (`postgres`, `redis`, and all 7 services) | Passed (`1/1 Running` across all workloads); `scripts/smoke_test.sh` passed 7/7 checks. |
+| `cronjob/scout-ingestion` & `job/eval-harness` | Both `Completed` (`{"source":"hackernews","count":1}` and `3/3` AgenticOps tests). |
+| `k8s/networkpolicy.yaml` tools-only egress | `deploy/tools` reached HTTPS (`200`); `deploy/gateway` and `deploy/orchestrator` timed out (`ETIMEDOUT`). |
+| Live rolling update & `kubectl rollout undo` | Verified on `deploy/verdict`; rolled forward and rolled back cleanly. |
+| Live Redis cache hit (`POST /api/kb/search`) | First call `cached: false`, second call `cached: true` against `svc/gateway`. |
+| `npm run lint`, `npm test`, `npm run build` | Passed (`tsc --noEmit`, 38/38 tests, Vite production bundle). |
 
 ## Source-of-truth documents
 

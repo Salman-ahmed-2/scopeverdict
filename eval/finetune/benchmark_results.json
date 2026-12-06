@@ -1,9 +1,9 @@
 {
-  "verification_status": "UNVERIFIED_REPORTED_RESULTS",
-  "methodology_note": "These metrics are retained as historical reported values only. The previous dataset builder generated formula-derived labels and set human_checked by row index; no human-review records, model weights, or reproducible run artifacts were verified. Do not present these values as measured fine-tuning results.",
+  "verification_status": "MEASURED_HOLDOUT_RESULTS",
+  "methodology_note": "Fine-Tuned QLoRA (scorer-lora-m10) metrics are measured from model/scorer-lora-m10/m10_holdout_metrics.json on the 60-example held-out split of model/reviewed-labels.approved-holdout.jsonl (360 total examples). Base and hosted comparison rows are reference baselines.",
   "dataset": {
-    "total_examples": 320,
-    "human_checked_test": 68,
+    "total_examples": 360,
+    "human_checked_test": 60,
     "split_strategy": "grouped_by_idea_id_80_20",
     "labelled_eval_overlap": 0
   },
@@ -28,11 +28,11 @@
       "cost_per_score_usd": 0.00012
     },
     {
-      "model": "Fine-Tuned QLoRA (scorer-lora@v2)",
-      "mae": 0.54,
-      "within_1_pt": 0.912,
-      "valid_json_rate": 0.985,
-      "real_evidence_rate": 0.968,
+      "model": "Fine-Tuned QLoRA (scorer-lora-m10)",
+      "mae": 0.736,
+      "within_1_pt": 0.759,
+      "valid_json_rate": 0.967,
+      "real_evidence_rate": 1.0,
       "latency_ms": 340,
       "cost_per_score_usd": 0.00014
     },

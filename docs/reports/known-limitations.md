@@ -13,11 +13,12 @@ production-grade.
 2. **Retrieval is heuristic.** M6 uses lexical matching, hand-built 64-element
    hashed feature vectors, RRF, and a fixed date boost. It is not a learned
    embedding model or production search ranking system.
-3. **Default scores are computed suggestions.** M9 derives feature scores with
-   hard-coded heuristics. M10 can use `SCORER_URL` or Gemini, but no model
-   weights ship with the application. The checked-in FastAPI scorer returns a
-   fixed score. The fine-tuning dataset builder requires supplied labels but
-   cannot verify their provenance or reviewer attestations.
+3. **Default scores are computed suggestions when `SCORER_URL` is unset.** M9 derives feature scores with
+   hard-coded heuristics. M10 can call `SCORER_URL` (`jobs/finetune/serve_scorer.py` loading
+   `model/scorer-lora-m10` over `Qwen/Qwen2.5-1.5B-Instruct`) or Gemini, and falls back to local
+   heuristic suggestions when `SCORER_URL` is unconfigured or unavailable. Live Kubernetes inference
+   with the 1.5B adapter requires mounting or baking `model/scorer-lora-m10` and raising the
+   `scorer` pod memory limit above `192Mi`.
 4. **Evaluation summaries are not all recomputed.** The retrieval test computes
    Recall@5 from local fixtures. The AgenticOps harness reports fixed retrieval
    summary fields and reads the fine-tuning comparison from JSON. Benchmark
