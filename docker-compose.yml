@@ -1,11 +1,22 @@
 services:
   redis:
     image: redis:7-alpine
-    ports:
-      - "6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
+      timeout: 3s
+      retries: 5
+
+  verdict:
+    build:
+      context: .
+      dockerfile: services/verdict/Dockerfile
+    environment:
+      PORT: "8006"
+      SERVICE_AUTH_TOKEN: ${SERVICE_AUTH_TOKEN:-local-dev-internal-token}
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8006/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
       timeout: 3s
       retries: 5
 
@@ -18,6 +29,8 @@ services:
     environment:
       PORT: "3000"
       NODE_ENV: production
+      VERDICT_SERVICE_URL: http://verdict:8006
+      SERVICE_AUTH_TOKEN: ${SERVICE_AUTH_TOKEN:-local-dev-internal-token}
       REDIS_URL: redis://redis:6379
       SESSION_SECRET: ${SESSION_SECRET:-docker_dev_change_me}
       BUDGET_DEFAULT_USD: ${BUDGET_DEFAULT_USD:-0.15}
@@ -28,6 +41,8 @@ services:
       - gateway_traces:/app/traces
     depends_on:
       redis:
+        condition: service_healthy
+      verdict:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]

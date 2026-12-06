@@ -9,19 +9,19 @@ does not imply an independently deployed, network-connected service.
 |---|---|---|---|
 | **M1 — UI and API gateway** | React workspace, Express routes, auth middleware, JSON validation, rate counter, SSE endpoint, static/dev frontend serving. | `server.ts`, `src/App.tsx`, `src/components/` | Integrated as one web application. |
 | **M2 — Auth, profile, persistence** | Password hashing, signed session tokens, demo account, profile validation and update, idea/version/verdict persistence. | `src/server/m2/authService.ts`, `profileService.ts` | Uses SQLite and Node crypto. Not a distributed identity or DB adapter. |
-| **M3 — Orchestrator** | Starts Discover/Validate runs; holds status, events, spend, results and subscribers; handles clarifying question and approval resumes. | `src/server/m3/orchestrator.ts` | Run objects reside in a process-local Map; no queue or durable workflow engine. |
+| **M3 — Orchestrator** | Starts Discover/Validate runs; holds status, events, spend, results and subscribers; handles clarifying question and approval resumes. | `src/server/m3/orchestrator.ts`, `services/orchestrator/server.ts` | Internal HTTP API is available on port 8001. Run objects remain process-local, and the gateway still runs M3 in-process. |
 | **M4 — Scouts** | Hacker News Algolia, GitHub repository, and Stack Exchange (Stack Overflow) API fetches through M5; creates offline snapshot cards when live data is unavailable. | `src/server/m4/scouts.ts` | YC is in the source type but has no live-fetch branch; it uses the snapshot fallback. |
-| **M5 — Controlled fetch** | URL scheme/host checks, common private-host rejection, per-host rate count, TTL response cache, timeout, sanitization and telemetry. | `src/server/m5/toolLayer.ts` | Redirect hops are revalidated (up to three); DNS pinning, comprehensive address parsing, and robots.txt enforcement are not implemented. |
-| **M6 / M6i — Knowledge base and ingestion** | Deterministic local seed, card/chunk persistence, de-duplication, hashed vector generation, lexical/vector ranking and RRF; evidence output. | `src/server/m6/ingestion.ts`, `knowledgeBase.ts` | SQLite local index; seed records include synthetic fixture data and example URLs. |
+| **M5 — Controlled fetch** | URL scheme/host checks, common private-host rejection, per-host rate count, shared TTL response cache, timeout, sanitization and telemetry. | `src/server/m5/toolLayer.ts`, `services/tools/server.ts` | Internal HTTP API is available on port 8002. Redirect hops are revalidated (up to three); DNS pinning, comprehensive address parsing, and robots.txt enforcement are not implemented. |
+| **M6 / M6i — Knowledge base and ingestion** | Deterministic local seed, card/chunk persistence, de-duplication, hashed vector generation, lexical/vector ranking and RRF; evidence output. | `src/server/m6/ingestion.ts`, `knowledgeBase.ts`, `services/kb/server.ts` | Internal search API is available on port 8003 and reads SQLite; seed records include synthetic fixture data and example URLs. The gateway still performs retrieval in-process. |
 | **M7 — Niche summaries** | Reads niche metadata and monthly stats, filters by name, exposes stored gaps and trend labels. | `src/server/m7/nicheAnalyst.ts` | Seeded trend values are rules/fixtures, not a live forecasting model. |
 | **M8 — Idea drafting / debate** | Builds four template-based candidate drafts from profile and retrieved evidence; logs two debate rounds; drops an oversized draft when the cited objection is supported. | `src/server/m8/ideaGenerator.ts` | Deterministic TypeScript logic, not autonomous LLM agents or a three-round debate. |
 | **M9 — Validation scorers** | Calculates features for six dimensions and calls six scoring tasks concurrently. | `src/server/m9/validationAgents.ts` | Names are agent-style roles; the feature calculations are heuristics. |
 | **M10 — Scoring integration** | Loads rubric anchors, validates score schema, supports optional `SCORER_URL` and Gemini calls, abstains on evidence-dependent dimensions with no evidence. | `src/server/m10/scoringModel.ts` | Default path uses suggested local scores; no fine-tuned model weights are bundled. |
 | **M10t — Fine-tuning experiment** | Validates supplied evidence-backed labels and builds separated training/evaluation JSONL, provides a QLoRA training script and a fixed-score API example. | `jobs/finetune/`, `eval/finetune/` | Not part of default application startup; the builder does not create or verify labels, and benchmark claims remain unverified. |
-| **M11 — Verdict engine** | Applies hard gates, goal weights, score thresholds, confidence abstention, 14 perturbation checks and What-If suggestions. | `src/server/m11/verdictEngine.ts`, `config/verdict-rules.json` | Deterministic function invoked in-process by the app. |
+| **M11 — Verdict engine** | Applies hard gates, goal weights, score thresholds, confidence abstention, 14 perturbation checks and What-If suggestions. | `src/server/m11/verdictEngine.ts`, `services/verdict/server.ts` | Deterministic authenticated HTTP service in Compose/Kubernetes; local development keeps an in-process path. |
 | **M12 — Critic and guardrails** | Regex text sanitization, cited-ID checks, lexical fallback matching, risk clarification trigger and budget-approval calculation. | `src/server/m12/criticGuardrails.ts` | Narrow heuristics; not a general semantic critic or complete injection defense. |
-| **M13 — AgenticOps** | JSONL trace append/read, SQL trace index, trace replay, aggregate metrics, drift report and labelled-data evaluation. | `src/server/m13/agenticOps.ts` | Replay annotates existing trace steps; it does not rerun original tools or models. |
-| **M14 — Platform and delivery** | Dockerfiles, Compose, Kubernetes YAML, GitHub Actions, Jenkins and smoke/evaluation scripts. | `services/`, `docker-compose.yml`, `k8s/`, `.github/workflows/`, `Jenkinsfile` | Structural assets; separate service wiring and live cluster behavior are not verified. |
+| **M13 — AgenticOps** | JSONL trace append/read, SQL trace index, trace replay, aggregate metrics, drift report and labelled-data evaluation. | `src/server/m13/agenticOps.ts`, `services/agentops/server.ts` | Internal metrics/drift/trace API is available on port 8007. Replay annotates existing trace steps; it does not rerun original tools or models. |
+| **M14 — Platform and delivery** | Dockerfiles, Compose, Kubernetes YAML, GitHub Actions, Jenkins and smoke/evaluation scripts. | `services/`, `docker-compose.yml`, `k8s/`, `.github/workflows/`, `Jenkinsfile` | Kubernetes defines seven application workloads. Only M11 and M5 Redis caching are wired into the gateway; other APIs remain separately callable boundaries. PostgreSQL persistence and full distributed workflow behavior are incomplete. |
 
 ## Important collaborations
 
@@ -32,8 +32,10 @@ does not imply an independently deployed, network-connected service.
   M6 ingestion.
 - M9 supplies six dimension scores and evidence counts to M11.
 - M11 reads rules from `config/verdict-rules.json`; it does not call an LLM.
-- M13 receives trace events from M3, summarizes SQL state, and exposes
-  operational endpoints through M1.
+  Compose/Kubernetes gateway workflows call the standalone verdict service;
+  the M3, M5, M6, and M13 service APIs are not yet used by gateway routes.
+- M13 receives trace events from the in-process M3 workflow, summarizes SQL
+  state, and exposes operational endpoints through M1 and its separate API.
 
 ## Naming versus current implementation
 
