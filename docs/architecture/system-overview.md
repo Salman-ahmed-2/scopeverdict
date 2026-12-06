@@ -78,7 +78,11 @@ caches successful responses, imposes a timeout, and applies pattern-based
 content sanitization. These controls are defense-in-depth, not a complete
 network sandbox: the helper does not implement DNS/IP pinning, redirect
 revalidation, robots.txt enforcement, or broad HTML parsing. Kubernetes
-NetworkPolicy behavior is a separate, unverified deployment concern.
+NetworkPolicy behavior was verified on the local Docker Desktop cluster after
+installing Calico: gateway HTTPS egress succeeded, while an isolated
+non-gateway pod's external HTTPS request was denied after DNS resolution. This
+does not establish that every pre-existing cluster pod was migrated or
+policy-tested.
 
 ## Main data flow
 

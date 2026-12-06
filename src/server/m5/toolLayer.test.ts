@@ -13,6 +13,10 @@ test('M5 Tool Layer blocks SSRF loopback, metadata, private IPs, and unapproved 
 
   assert.equal(validateToolUrl('https://hn.algolia.com/api/v1/search?query=devtools').ok, true);
   assert.equal(validateToolUrl('https://api.github.com/search/repositories?q=rag').ok, true);
+  assert.equal(
+    validateToolUrl('https://api.stackexchange.com/2.3/search/advanced?site=stackoverflow').ok,
+    true
+  );
 });
 
 test('M5 sanitizer strips poisoned prompt-injection instructions and script tags', () => {

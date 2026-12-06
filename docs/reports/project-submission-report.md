@@ -2,11 +2,13 @@
 
 **Submission draft — 6 December 2026**
 
-> Scope note: This report describes the repository and local evidence available
-> on the date above. It does not claim that external CI, Jenkins, Kubernetes,
-> benchmark-training, or team-signature evidence was independently verified.
-> ScopeVerdict is an academic prototype and its verdicts are decision aids,
-> not guarantees.
+> Scope note: This report describes the repository and evidence checked on the
+> date above. The local Kubernetes gateway rollout and Calico NetworkPolicy
+> allowed/denied paths were tested, but infrastructure screenshots are stale
+> and no current rollback is claimed.
+> External CI/Jenkins, benchmark-training, and team-signature evidence is not
+> independently verified. ScopeVerdict is an academic prototype; its verdicts
+> are decision aids, not guarantees.
 
 ## 1. Summary and architecture changes
 
@@ -17,8 +19,9 @@ the project specification, the largest change is deployment scope: the
 implemented application is a **single Node.js/Express process** serving a
 React/Vite frontend, with SQLite persistence, process-local run/cache state,
 and file-based traces. M1–M14 are useful responsibility labels, not deployed
-microservices. The service Dockerfiles, PostgreSQL/Redis manifests, and
-Kubernetes assets are incomplete integration experiments.
+microservices. The service Dockerfiles and remaining Kubernetes integration
+assets are incomplete experiments; Compose Redis and legacy PostgreSQL
+resources are not connected to the application.
 
 Implemented end-to-end paths include profile and demo access, Discover and
 Validate workflows, knowledge-base search, six-dimension scoring, verdict
@@ -35,7 +38,7 @@ Browser: React/Vite workspace
 Single Express process (M1)
   ├── M2 auth, profiles, SQLite ideas/versions
   ├── M3 in-process Discover/Validate orchestration
-  │     ├── M4 scouts ── M5 controlled fetch ── Hacker News / GitHub
+  │     ├── M4 scouts ── M5 controlled fetch ── Hacker News / GitHub / Stack Overflow
   │     ├── M6 local knowledge base ◄── M7 stored niche summaries
   │     └── M8 deterministic idea drafts and debate logs
   ├── M9 heuristic feature scores ── M10 local/optional scorer integration
@@ -142,8 +145,10 @@ The current local SQLite snapshot contains **1,561 cards and 1,561 chunks**:
 
 These are source labels, not proof that every row came from a live,
 independently verified source. The seed includes generated/template records,
-example URLs, and offline snapshots. Live fetch paths currently exist for
-Hacker News and GitHub; other paths can fall back to local fixtures.
+example URLs, and offline snapshots. Live fetch paths exist for Hacker News,
+GitHub, and Stack Exchange (Stack Overflow); the YC path still uses a snapshot.
+The new Stack Overflow path was verified against the official API from the
+running gateway and returned eight live cards for a sample query.
 
 On 6 December 2026, the 20-query local retrieval check matched **20/20 at
 Recall@5 = 1.00** under the test's rule: at least one top-five result has the
@@ -153,13 +158,16 @@ of real-world source quality.
 
 ## 5. Fine-tuning experiment
 
-The checked-in `eval/finetune/benchmark_results.json` records 320 examples, 68
-human-checked test examples, an 80/20 split grouped by idea ID, and no overlap
-with the labelled verdict fixture. It records Qwen2.5-1.5B-Instruct with
-4-bit NF4 QLoRA (rank 16, alpha 32), learning rate 0.0002, three epochs,
-batch size 8, and Colab T4 16GB. The repository does not include trained
-weights in the app, and the figures below were **not independently reproduced**
-in this submission pass.
+The checked-in `eval/finetune/benchmark_results.json` contains historical
+reported values, now explicitly marked `UNVERIFIED_REPORTED_RESULTS`. The
+previous builder generated formula-based labels and set `human_checked` by row
+index; that flag is not evidence of human review. No reviewed input dataset,
+training run artifacts, or adapter weights were verified. The builder now
+requires evidence-backed input labels, separates reviewer-attested evaluation
+examples from training by idea ID, and validates counts and score coverage.
+It cannot establish that the submitted labels, evidence URLs, or reviewer
+attestations are genuine. The following values are retained only to preserve
+the old record and **must not be presented as measured results**:
 
 | Model (as recorded) | MAE | Within 1 point | Valid JSON | Real evidence | Latency | Cost/score |
 |---|---:|---:|---:|---:|---:|---:|
@@ -167,7 +175,8 @@ in this submission pass.
 | Fine-tuned QLoRA `scorer-lora@v2` | 0.54 | 91.2% | 98.5% | 96.8% | 340 ms | $0.00014 |
 | Hosted fallback (JSON label `gemini-4-hydrogen`) | 0.46 | 94.1% | 99.6% | 98.0% | 920 ms | $0.00045 |
 
-One recorded failure is the HIPAA Automated Medical Billing Copilot: the
+The artifact also records a failure case for the HIPAA Automated Medical
+Billing Copilot:
 fine-tuned Risk score was 3.0 versus expected 0.8, while the hosted score was
 1.0. The note attributes this to over-weighting generic SaaS security language
 and missing HIPAA BAA liability. This illustrates a plausible narrow-data
@@ -189,29 +198,32 @@ latency/cost measurement was performed for this report.
 
 ## 7. Platform, pipeline, and request limits
 
-GitHub Actions defines Node 22 lint/type-check, build, focused deterministic
-tests, a 20-query retrieval gate, seven image builds with a CRITICAL-severity
-Trivy failure threshold, and Kubernetes YAML parsing. Jenkins (`Jenkinsfile`)
-defines image build/push to the local registry, manifest application, image
-updates for `gateway`, `tool-layer`, `verdict-engine`, and `model-server` (via
-`K8S_REGISTRY`, defaulting to `host.docker.internal:5000` for Docker Desktop),
-a gateway rollout, smoke test, and an evaluation timer path with rollback on
-failure. These are workflow definitions—a green live cluster rollout still
-requires insecure-registry configuration in Docker Desktop and pushing the
-updated manifests.
+GitHub Actions defines Node 22 lint/type-check, build, selected tests, a
+20-query retrieval gate, seven image builds with a CRITICAL-severity Trivy
+failure threshold, and Kubernetes YAML parsing. Jenkins builds and pushes the
+module image artifacts but deploys only the gateway, removes obsolete
+non-service Deployments/HPA/Ingress, and runs the gateway smoke test. Its
+invalid nightly evaluation path has been disabled; no nightly cluster
+evaluation is claimed.
 
-Kubernetes assets describe a gateway, module workloads, PostgreSQL (with
-`postgres-secret` for `POSTGRES_PASSWORD`), PVCs (`gateway-data-pvc`,
-`gateway-traces-pvc`), ingress, HPA, jobs, and NetworkPolicies. On the local
-Docker Desktop cluster (`idea-validator` namespace), `deploy/gateway` (2/2
-with `runAsUser: 100` / `runAsGroup: 101` / `fsGroup: 101`), `model-server`
-(1/1), and `postgres-0` (1/1) reached `Running` state on tag `1874b2a`, a
-failed `bad-tag` rollout was rolled back via `kubectl rollout undo`, and
-NetworkPolicy egress enforcement was verified (`gateway` external `443` timed
-out while internal service traffic returned `200`, and `app=tool-layer`
-permitted external `443`). `tool-layer` and `verdict-engine` containers still
-exit with code `0` because their Dockerfiles invoke library modules rather than
-HTTP listeners, and the shipped app remains SQLite-backed in local mode.
+The active Kubernetes manifests now describe the actual single-process app:
+one gateway replica, a ClusterIP Service, data/trace PVCs, and NetworkPolicies.
+The gateway uses SQLite and in-process run/cache state, so the former 2--6
+replica HPA and non-service tool/verdict/model Deployments were removed.
+PostgreSQL is not connected; the previously created `postgres-0` pod remains
+running but is outside the active app manifest, and its volume was left
+untouched.
+
+On the local cluster, `deploy/gateway` successfully rolled out **1/1** using
+`localhost:5000/scopeverdict-gateway:20261206-final`. `/api/health` and
+`/api/ready` returned HTTP 200, and `scripts/smoke_test.sh` passed. A live
+Stack Overflow scout in that pod returned eight cards. Calico v3.33.1 is now
+installed with the cluster's `10.244.0.0/24` pod CIDR; kindnet was removed.
+The gateway was recreated on Calico and its Stack Exchange HTTPS request
+returned HTTP 200. A temporary non-gateway pod resolved DNS, while its
+Stack Exchange HTTPS request timed out under the default-deny policy. This
+verifies both NetworkPolicy paths for S11. Rollback has **not** been verified.
+Unrelated pre-existing pods were not restarted or individually policy-tested.
 
 M5's local per-host counter allows 30 requests per minute, applies a default
 six-second abort timeout, follows at most three manually validated redirects,
@@ -223,22 +235,25 @@ request-capacity test was run.
 
 The prototype has heuristic scores, synthetic/seed evidence, no trained model
 at runtime, memory-only run state/cache, incomplete privacy and retention
-controls, and a partial deployment split. M5 still lacks DNS pinning,
+controls, and a single-process Kubernetes deployment rather than the
+specification's per-module topology. M5 still lacks DNS pinning,
 comprehensive address normalization, bounded response-size enforcement, and
-robots policy. Kubernetes egress, PostgreSQL, Redis, and rollback behavior
-need live verification.
+robots policy. NetworkPolicy enforcement was verified on the local Calico
+cluster; rollback and PostgreSQL integration are not verified.
 
-Recommended next steps: replace fixtures with attributable and licensed data;
-expand independently labelled evaluation and reproduce tuning; implement
-durable/shared persistence and robust privacy controls; finish service
-contracts and deployment secrets; then test health, auth, a complete run,
-rollback, and both allowed/blocked egress in a disposable cluster.
+Recommended next steps: provide real, independently reviewed scoring labels
+and reproduce the model comparison; replace fixtures with attributable and
+licensed data; implement durable/shared persistence and robust privacy
+controls; decide whether to build actual service boundaries or retain the
+single-process topology; and test rollback plus both allowed/blocked egress on
+a policy-capable CNI.
 
 The [screenshot checklist](./screenshot-evidence-checklist.md) lists all 22
-requested evidence captures: S08–S10 (`08-kubernetes-pods-running.png`,
-`09-rollout.png`, `10-rollback.png`) and S12–S22 (`12-profile.png` through
-`22-finetuning-comparison.png`) are captured under `docs/screenshots/`, and
-NetworkPolicy enforcement (S11) has been verified on the local cluster.
+requested evidence captures. S12–S22 (`12-profile.png` through
+`22-finetuning-comparison.png`) are captured under `docs/screenshots/`.
+Previous S08–S10 images show obsolete deployment state and must be replaced.
+S11's allowed and denied paths are now verified, but its screenshot still needs
+to be captured from the live cluster.
 GitHub protections/PRs and Actions/Jenkins runs (S01–S07) require external CI
 captures. The repository has four ADRs
 and an AI-usage log. The [contribution table](./contribution-table.md) records
@@ -247,18 +262,16 @@ final member confirmation before submission.
 
 ### Validation for this report
 
-On 6 December 2026, `npm run lint`, `npm run build`, and the focused M5, M6,
-M11, M12, and M13 suite passed; the focused suite reported 13 tests and zero
-failures. The retrieval and confusion-matrix calculations are described above.
-These checks do not replace external CI or a live deployment.
+On 6 December 2026, `npm ci --legacy-peer-deps`, `npm run lint`,
+`npm run build`, the new M4/M5 focused suite (4 tests), and the Python
+fine-tuning-builder suite (3 tests) passed. The Kubernetes gateway rollout and
+smoke test passed. Calico reported all components available; gateway HTTPS
+egress returned HTTP 200 and a DNS-capable non-gateway test pod's external
+HTTPS request timed out under the default-deny policy. The old benchmark
+values and current rollback remain unverified. These checks do not replace
+external CI or a complete cluster integration test.
 
 ## Appendix: Screenshot Evidence
-
-![S08 — Kubernetes pods running in idea-validator](../screenshots/08-kubernetes-pods-running.png)
-
-![S09 — Gateway deployment rollout completed (1874b2a)](../screenshots/09-rollout.png)
-
-![S10 — Gateway deployment rollback restored prior revision](../screenshots/10-rollback.png)
 
 ![S12 — Student profile used for feasibility scoring](../screenshots/12-profile.png)
 
