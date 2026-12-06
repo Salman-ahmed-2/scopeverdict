@@ -3,10 +3,12 @@
 ## Summary
 
 The local development topology is one Node.js gateway process serving the API
-and React frontend. Docker Compose and Kubernetes additionally run an
-authenticated M11 verdict HTTP service called by gateway workflows. Other
-module images remain experiments rather than working services. PostgreSQL and
-Redis are still not connected to application data or cache behavior.
+and React frontend. Docker Compose runs that gateway, an authenticated M11
+verdict HTTP service, and Redis. Kubernetes manifests define seven application
+workloads: gateway, M3 orchestrator, M5 tools, M6 knowledge base, M10 example
+scorer, M11 verdict, and M13 AgenticOps, plus Redis. The additional module
+images now expose HTTP APIs, but gateway routes still use most modules
+in-process. PostgreSQL-backed application persistence is not implemented.
 
 ## Local and container operation
 
@@ -20,25 +22,26 @@ TypeScript server in production mode and expects that build output.
 
 `docker-compose.yml` declares:
 
-- Redis 7 with a health check and host port 6379.
+- Redis 7 with an internal health check, used for M5 response caching.
 - A `verdict` service built from `services/verdict/Dockerfile`, with health
   checks and a shared internal authentication token.
 - A `gateway` image built from `services/gateway/Dockerfile`, published on
   host port 3000 and configured to call the verdict service.
 - Named volumes for gateway data and trace files.
 
-The gateway process still uses SQLite and the local TTL cache. Compose passes
-`REDIS_URL`, but the application does not consume it; Redis is not currently a
-backend cache. No active service connects to PostgreSQL.
+The gateway process still uses SQLite and the local TTL cache for most
+application cache entries. M5 uses Redis for shared outbound-response cache
+entries when `REDIS_URL` is configured. No active service connects to
+PostgreSQL.
 
 ### Module-specific image builds
 
-The verdict Dockerfile now runs a standalone authenticated HTTP service around
-the deterministic M11 engine. `services/orchestrator`, `tools`, `kb`, and
-`agentops` still start library modules rather than HTTP services.
-`services/scorer` starts a FastAPI example that returns a fixed rubric-style
-score; it does not load a trained adapter. Do not treat those images as
-independently deployable services.
+The M3, M5, M6, M11, and M13 Dockerfiles run their HTTP entry points and expose
+health/readiness routes. M3, M5, M6, and M13 operation routes require the
+internal bearer token. The M6 and M13 services use the shared SQLite data and
+trace volumes in Kubernetes. The gateway is not yet wired to these four APIs;
+it continues to invoke their modules in-process. The M10 FastAPI scorer is an
+example that returns a fixed score and does not load trained weights.
 
 Node runtime image stages install npm 12.2.3 because the npm bundled in the
 Node 22 Alpine base image contains a critical vulnerable `cross-spawn` release.
@@ -47,14 +50,18 @@ resolve the image dependencies without bypassing peer checks.
 
 ## Kubernetes manifests
 
-The active `idea-validator` manifests define a gateway Deployment and a
-separate M11 verdict Deployment/ClusterIP Service, with persistent volumes for
-gateway SQLite data and trace files. The gateway runs one replica because
-workflow state and cache remain process-local. The verdict service is reached
-over HTTP and accepts requests only with the shared internal token; its
-NetworkPolicy ingress is limited to the gateway. Jenkins deploys these two
-images. Other module Deployments, the HPA, and
-`k8s/cronjobs-and-eval.yaml` are not active.
+The `idea-validator` manifests define the seven application Deployments and
+ClusterIP Services plus Redis. Gateway SQLite data and trace files use
+persistent volumes; M6 and M13 mount the same claims, so this topology is
+specific to the current single-node cluster and is not a multi-node database
+design. Redis is an ephemeral cache. The gateway and M11 verdict service have
+been rolled out previously; the additional module deployments require a new
+image build and rollout before they can be described as running. The gateway
+remains at one replica because workflow state and most cache keys are
+process-local. M11 accepts requests only with the shared internal token.
+NetworkPolicy ingress is limited to intended in-namespace callers. Jenkins
+builds and deploys all seven application images; Redis uses the official
+upstream image. The HPA and `k8s/cronjobs-and-eval.yaml` are not active.
 
 Manifest review notes:
 
@@ -62,14 +69,15 @@ Manifest review notes:
   PostgreSQL is not part of the active application manifest or a usable
   persistence backend for the shipped gateway. Previously created StatefulSets
   and their PVCs are not automatically deleted, to avoid destroying data.
-- There is no Redis deployment in the Kubernetes workload, and the application
-  cache is process-local.
-- The TypeScript module images other than the M11 verdict service do not expose
-  HTTP service interfaces.
-- M5 runs inside the gateway process, so Kubernetes cannot isolate its
-  outbound requests from other code in that pod. The NetworkPolicy allows
-  gateway HTTPS egress (excluding private and link-local ranges), DNS, and
-  namespace-local pod traffic; it blocks external egress from other pods.
+- Redis holds the M5 response cache in the Kubernetes workload; the remaining
+  application cache keys are process-local.
+- The new M3, M5, M6, and M13 APIs are not yet called by gateway routes; M3 run
+  state remains process-local and cannot be shared between gateway and
+  orchestrator processes.
+- M5 remains in the gateway process for current workflows. The NetworkPolicy
+  allows external HTTPS from gateway, orchestrator, and tools (excluding
+  private and link-local ranges), DNS, and namespace-local pod traffic; it
+  denies external egress from other pods.
 - Calico v3.33.1 is installed on the local single-node Docker Desktop cluster
   with the observed `10.244.0.0/24` pod CIDR; kindnet was removed. The gateway
   and CoreDNS were recreated on Calico. A permitted gateway HTTPS request to
@@ -117,9 +125,10 @@ nightly evaluation path has been disabled because its Job invokes a library
 image rather than a working evaluation service.
 
 This pipeline requires configured Jenkins credentials, a Docker registry,
-cluster access, kubectl, and compatible manifests. It is not executed by local
-development commands. Confirm every stage against the intended environment
-before relying on rollout or rollback behavior.
+cluster access, kubectl, and compatible manifests. Concurrent builds are
+disabled; SCM polling must be configured separately in Jenkins. It is not
+executed by local development commands. Confirm every stage against the
+intended environment before relying on rollout or rollback behavior.
 
 ## Recommended validation sequence
 
@@ -128,7 +137,8 @@ before relying on rollout or rollback behavior.
    persistent data volume.
 3. Verify `/api/health`, `/api/ready`, sign-in, a complete Validate run, and
    trace persistence across a gateway restart.
-4. Complete and test the Postgres/Redis adapters and extract the remaining
+4. Complete and test the PostgreSQL persistence adapter, broaden Redis cache
+   use where needed, and extract the remaining
    service boundaries.
 5. Apply manifests to a disposable cluster with a known NetworkPolicy-capable
    CNI; test permitted HTTPS from the gateway and denied external egress from a

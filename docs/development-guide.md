@@ -36,9 +36,10 @@ the locally suggested rubric scores. Gemini is an optional hosted fallback;
 `SCORER_URL` is an optional HTTP scoring integration.
 `VERDICT_SERVICE_URL` enables remote M11 verdict computation; the gateway
 requires the matching `SERVICE_AUTH_TOKEN`. Without the service URL, local
-development computes verdicts in-process. `docker compose up --build` starts
-the gateway and verdict service; Redis is present in Compose but is not yet
-used by the application.
+development computes verdicts in-process. `REDIS_URL` optionally enables
+shared Redis caching for M5 external HTTP responses; other application cache
+keys remain process-local. `docker compose up --build` starts the gateway,
+verdict service, and Redis.
 
 ## Startup and local state
 
@@ -53,9 +54,11 @@ used by the application.
 
 User/profile/idea and knowledge-base records live in SQLite. Trace step records
 are appended to `traces/<run_id>.jsonl`; summary rows are stored in
-`traces_index`. The application cache and active run objects live only in
-process memory. Restarting the process therefore clears cache contents and
-active run state, although SQLite rows and trace files remain.
+`traces_index`. M5 outbound HTTP response cache entries use Redis when
+`REDIS_URL` is configured and otherwise use the local TTL cache. Other cache
+keys and active run objects remain process-local. Restarting the process
+clears the local cache and active run state, although SQLite rows, Redis cache
+entries (until expiry), and trace files remain.
 
 Do not delete or replace the checked-in database as a casual troubleshooting
 step: it may contain local data. If a clean fixture is needed, make a separately
@@ -73,9 +76,9 @@ untracked. The most relevant variables are:
 - `SCORER_URL`: optional HTTP scorer base URL; the application appends `/score`.
 - `GITHUB_TOKEN`: optional credential for GitHub scout rate limits.
 
-`DATABASE_URL` and `REDIS_URL` are documented placeholders, not active adapter
-switches. The current backend continues to use SQLite and the local in-memory
-cache. The Product Hunt and Reddit credential names in `.env.example` are not
+`DATABASE_URL` is reserved; the current backend continues to use SQLite.
+`REDIS_URL` optionally enables shared caching for M5 outbound HTTP responses.
+The Product Hunt and Reddit credential names in `.env.example` are not
 connected to current scout implementations.
 
 ## Tests and build

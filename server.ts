@@ -6,6 +6,7 @@ import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import { getDb } from './src/server/db/database';
 import { appCache, verdictCacheKey } from './src/server/cache/cache';
+import { connectSharedCache } from './src/server/cache/sharedCache';
 import {
   getOrCreateDemoSession,
   loginUser,
@@ -327,6 +328,7 @@ function seedDemoBaselineIdeas(): void {
 }
 
 async function startServer(): Promise<void> {
+  await connectSharedCache();
   getDb();
   ensureSeedKnowledgeBase();
   seedDemoBaselineIdeas();
