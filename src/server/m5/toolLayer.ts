@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { appCache } from '../cache/cache';
+import { getSharedCache, setSharedCache } from '../cache/sharedCache';
 
 const ALLOWED_DOMAINS = new Set([
   'hn.algolia.com',
@@ -155,7 +155,15 @@ export async function fetchThroughToolLayer(
   }
 
   const cacheKey = `tool:${crypto.createHash('sha256').update(check.url.toString()).digest('hex')}`;
-  const cached = appCache.get<{ body: string; injectionDetected: boolean }>(cacheKey);
+  let cached: { body: string; injectionDetected: boolean } | null;
+  try {
+    cached = await getSharedCache<{ body: string; injectionDetected: boolean }>(cacheKey);
+  } catch (error) {
+    return {
+      ok: false,
+      error: `Shared cache lookup failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+    };
+  }
   if (cached) {
     toolTelemetry.cacheHits += 1;
     return {
@@ -223,7 +231,7 @@ export async function fetchThroughToolLayer(
     }
 
     if (resp.ok) {
-      appCache.set(cacheKey, { body: safeBody, injectionDetected }, 60 * 60 * 1000);
+      await setSharedCache(cacheKey, { body: safeBody, injectionDetected }, 60 * 60 * 1000);
     }
     return {
       ok: true,

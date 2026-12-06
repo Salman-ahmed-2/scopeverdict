@@ -8,7 +8,8 @@ import { ingestCards } from '../m6/ingestion';
 import { searchKnowledgeBase } from '../m6/knowledgeBase';
 import { runIdeationDebate } from '../m8/ideaGenerator';
 import { runParallelValidationAgents, type ValidationIdeaContext } from '../m9/validationAgents';
-import { computeVerdict, loadVerdictRulesConfig } from '../m11/verdictEngine';
+import { computeVerdictWithConfiguredService } from '../m11/verdictServiceClient';
+import { loadVerdictRulesConfig } from '../m11/verdictEngine';
 import { checkBudgetApprovalRequired, screenUserInput } from '../m12/criticGuardrails';
 import { appendTraceRecord, upsertTraceIndex } from '../m13/agenticOps';
 import type { EvidenceItem, TraceRecord, VerdictResult } from '../schemas/contracts';
@@ -259,7 +260,7 @@ async function executeDiscover(run: OrchestratorRun, rawWish: string): Promise<v
         });
       }
 
-      const verdict = computeVerdict({
+      const verdict = await computeVerdictWithConfiguredService({
         idea_id: 'pending',
         version: 1,
         run_id: run.runId,
@@ -528,7 +529,7 @@ async function continueValidateRun(
     }
 
     const rules = loadVerdictRulesConfig();
-    const verdict = computeVerdict({
+    const verdict = await computeVerdictWithConfiguredService({
       idea_id: 'pending',
       version: 1,
       run_id: run.runId,

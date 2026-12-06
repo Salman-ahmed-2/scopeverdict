@@ -74,12 +74,17 @@ only when you want to configure optional integrations:
 | `GEMINI_API_KEY` | Hosted Gemini scoring fallback | Optional. A key is required for hosted scoring; do not commit it. |
 | `SCORER_URL` | Optional `/score` endpoint | The scorer client validates the response and falls through to its local/hosted path when unavailable. |
 | `GITHUB_TOKEN` | Higher GitHub API rate limits | Optional; used by GitHub scout requests. |
-| `DATABASE_URL`, `REDIS_URL` | Deployment placeholders | The current application code does not consume these to select Postgres or Redis. |
+| `DATABASE_URL` | Reserved PostgreSQL setting | The application still uses SQLite; PostgreSQL persistence is not implemented. |
+| `REDIS_URL` | Optional shared cache URL | When set, M5 outbound HTTP response caching uses Redis; other cache keys remain process-local. |
 | `PRODUCT_HUNT_TOKEN`, `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, `APP_URL` | Reserved integration settings | These are listed in the example environment, but are not used by the current application paths. |
 
 Never put secrets in frontend code, checked-in environment files, or sample
 configuration. More about the architecture, endpoints, database, scoring, and
 operations is in the [documentation index](docs/README.md).
+
+To run the containerized gateway and the M11 verdict service together, use
+`docker compose up --build`. This requires Docker Compose; Redis is used by
+M5 for shared external-response caching.
 
 ## Common development commands
 
@@ -119,15 +124,18 @@ npx --yes tsx --test src/server/m13/agenticOps.test.ts
 | `config/`, `rubrics/`, `prompts/` | Verdict thresholds/weights, scoring anchors, and prompt registry metadata. |
 | `eval/`, `src/server/**/*.test.ts` | Retrieval queries, labelled evaluation data, benchmark metadata, and tests. |
 | `jobs/finetune/` | Dataset generation, training, and a small scorer HTTP service example. |
-| `services/`, `docker-compose.yml`, `k8s/`, `Jenkinsfile`, `.github/workflows/` | Container and deployment experiments; see deployment caveats in the docs. |
+| `services/`, `docker-compose.yml`, `k8s/`, `Jenkinsfile`, `.github/workflows/` | Gateway/M11 container wiring plus other deployment experiments; see architecture caveats in the docs. |
 | `docs/` | Architecture, requirements, API/schema, decisions, operations, and limitations. |
 
 ## Architecture at a glance
 
-The shipped application is a **single Express process** with backend modules
-imported directly into `server.ts`. It initializes SQLite, seeds the local
-knowledge base when needed, and launches workflows in-process. Redis and the
-separately named service containers are not dependencies of this runtime.
+Local development runs one Express process with backend modules imported into
+`server.ts`. Compose/Kubernetes additionally route M11 verdict computations to
+an authenticated HTTP service. Kubernetes also defines separate HTTP entry
+points for M3, M5, M6, M10's fixed-score example, and M13. The gateway still
+runs most workflows in-process and does not route them through those entry
+points. Redis is used for M5 response caching; PostgreSQL is not connected to
+persistence.
 
 The typical Validate path is:
 
@@ -140,7 +148,8 @@ The typical Validate path is:
 5. Compute six dimension scores, using the configured rubric and optionally
    consulting `SCORER_URL` or Gemini.
 6. Apply evidence, feasibility, risk, and duplicate gates and compute the
-   weighted verdict, confidence, stability, and What-If suggestions.
+   weighted verdict, confidence, stability, and What-If suggestions, locally
+   or through the configured M11 service.
 7. Save an idea version, trace the steps, and stream run events over SSE.
 
 See [System Overview](docs/architecture/system-overview.md) for boundaries and
@@ -148,14 +157,12 @@ See [System Overview](docs/architecture/system-overview.md) for boundaries and
 
 ## Containers and Kubernetes
 
-`docker compose up --build` is provided as a deployment experiment. It starts
-Redis and builds the gateway image, but the current gateway uses SQLite and an
-in-process cache; the Redis container is not connected to it.
-
-The Kubernetes manifests and service Dockerfiles describe a desired split
-topology, but several service containers run module files directly and the
-application has no inter-service client wiring or Postgres driver. Treat these
-manifests as work in progress, not as a verified production deployment. Read
+`docker compose up --build` starts the gateway, authenticated M11 verdict
+service, and Redis. The gateway uses Redis for shared M5 outbound-response
+caching, but continues to use SQLite for persistence and process-local caches
+for other keys. The other Kubernetes service images are not yet independently
+callable services. Treat these manifests as work in progress, not as a
+verified production deployment. Read
 [Deployment Architecture](docs/architecture/deployment-architecture.md)
 before deploying.
 
