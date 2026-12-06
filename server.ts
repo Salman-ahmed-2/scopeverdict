@@ -30,6 +30,7 @@ import {
   computeVerdict,
   loadVerdictRulesConfig,
 } from './src/server/m11/verdictEngine';
+import { computeVerdictWithConfiguredService } from './src/server/m11/verdictServiceClient';
 import { evaluateSkepticChallenge, screenUserInput } from './src/server/m12/criticGuardrails';
 import {
   appendTraceRecord,
@@ -55,6 +56,7 @@ import {
   type DimensionName,
   type DimensionScore,
   type EvidenceItem,
+  type VerdictResult,
 } from './src/server/schemas/contracts';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -502,7 +504,7 @@ async function startServer(): Promise<void> {
     res.json(data);
   });
 
-  app.post('/api/ideas/:id/challenge', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/ideas/:id/challenge', requireAuth, async (req: AuthenticatedRequest, res) => {
     const data = getIdeaWithVersions(req.user!.id, String(req.params.id));
     if (!data || data.versions.length === 0) {
       res.status(404).json({ error: 'Idea not found.' });
@@ -543,19 +545,26 @@ async function startServer(): Promise<void> {
     );
 
     const runId = `run_chl_${crypto.randomUUID().slice(0, 6)}`;
-    const nextVerdict = computeVerdict({
-      idea_id: data.idea.id,
-      version: latest.version + 1,
-      run_id: runId,
-      profile,
-      scores: updatedScores,
-      n_sources: latest.idea_data.n_sources,
-      n_platforms: latest.idea_data.n_platforms,
-      estimated_hours: latest.idea_data.estimatedHours,
-      risk_blocker: latest.idea_data.risk_blocker,
-      exact_clone_product: latest.idea_data.exact_clone_product,
-      config: rules,
-    });
+    let nextVerdict: VerdictResult;
+    try {
+      nextVerdict = await computeVerdictWithConfiguredService({
+        idea_id: data.idea.id,
+        version: latest.version + 1,
+        run_id: runId,
+        profile,
+        scores: updatedScores,
+        n_sources: latest.idea_data.n_sources,
+        n_platforms: latest.idea_data.n_platforms,
+        estimated_hours: latest.idea_data.estimatedHours,
+        risk_blocker: latest.idea_data.risk_blocker,
+        exact_clone_product: latest.idea_data.exact_clone_product,
+        config: rules,
+      });
+    } catch (error) {
+      console.error('Challenge verdict computation failed:', error);
+      res.status(502).json({ error: 'Verdict computation service is unavailable.' });
+      return;
+    }
 
     const saved = saveNewIdeaVersion(
       req.user!.id,
@@ -635,19 +644,26 @@ async function startServer(): Promise<void> {
       );
     }
 
-    const nextVerdict = computeVerdict({
-      idea_id: data.idea.id,
-      version: latest.version + 1,
-      run_id: runId,
-      profile,
-      scores: nextScores,
-      n_sources: latest.idea_data.n_sources,
-      n_platforms: latest.idea_data.n_platforms,
-      estimated_hours: nextEstimatedHours,
-      risk_blocker: latest.idea_data.risk_blocker,
-      exact_clone_product: latest.idea_data.exact_clone_product,
-      config: rules,
-    });
+    let nextVerdict: VerdictResult;
+    try {
+      nextVerdict = await computeVerdictWithConfiguredService({
+        idea_id: data.idea.id,
+        version: latest.version + 1,
+        run_id: runId,
+        profile,
+        scores: nextScores,
+        n_sources: latest.idea_data.n_sources,
+        n_platforms: latest.idea_data.n_platforms,
+        estimated_hours: nextEstimatedHours,
+        risk_blocker: latest.idea_data.risk_blocker,
+        exact_clone_product: latest.idea_data.exact_clone_product,
+        config: rules,
+      });
+    } catch (error) {
+      console.error('What-If verdict computation failed:', error);
+      res.status(502).json({ error: 'Verdict computation service is unavailable.' });
+      return;
+    }
 
     const saved = saveNewIdeaVersion(
       req.user!.id,

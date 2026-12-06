@@ -15,13 +15,12 @@
 ScopeVerdict supports idea discovery, evidence retrieval, feasibility-aware
 scoring, deterministic verdicts, saved versions, challenges, What-If
 adjustments, and operational traces. Compared with the target architecture in
-the project specification, the largest change is deployment scope: the
-implemented application is a **single Node.js/Express process** serving a
-React/Vite frontend, with SQLite persistence, process-local run/cache state,
-and file-based traces. M1–M14 are useful responsibility labels, not deployed
-microservices. The service Dockerfiles and remaining Kubernetes integration
-assets are incomplete experiments; Compose Redis and legacy PostgreSQL
-resources are not connected to the application.
+the project specification, deployment decomposition is partial: the gateway
+serves the React/Vite frontend and most API/workflow modules, while M11 verdict
+computation is now an authenticated HTTP service in Compose/Kubernetes.
+Persistence remains SQLite with process-local run/cache state and file-based
+traces. M1–M14 are responsibility labels, not all deployed microservices.
+Compose Redis and PostgreSQL are not connected to application data/cache.
 
 Implemented end-to-end paths include profile and demo access, Discover and
 Validate workflows, knowledge-base search, six-dimension scoring, verdict
@@ -43,7 +42,7 @@ Single Express process (M1)
   │     └── M8 deterministic idea drafts and debate logs
   ├── M9 heuristic feature scores ── M10 local/optional scorer integration
   │                                     └── M10t separate experiment assets
-  ├── M11 deterministic verdict engine ◄── M12 critic guardrails
+  ├── M12 critic guardrails ── M11 authenticated verdict HTTP service
   └── M13 traces, replay, evaluation summaries
 
 M14: Docker/Compose, CI, Jenkins, and Kubernetes assets (integration partial)
@@ -201,18 +200,18 @@ latency/cost measurement was performed for this report.
 GitHub Actions defines Node 22 lint/type-check, build, selected tests, a
 20-query retrieval gate, seven image builds with a CRITICAL-severity Trivy
 failure threshold, and Kubernetes YAML parsing. Jenkins builds and pushes the
-module image artifacts but deploys only the gateway, removes obsolete
+module images, deploys the gateway and M11 verdict service, removes obsolete
 non-service Deployments/HPA/Ingress, and runs the gateway smoke test. Its
 invalid nightly evaluation path has been disabled; no nightly cluster
 evaluation is claimed.
 
-The active Kubernetes manifests now describe the actual single-process app:
-one gateway replica, a ClusterIP Service, data/trace PVCs, and NetworkPolicies.
-The gateway uses SQLite and in-process run/cache state, so the former 2--6
-replica HPA and non-service tool/verdict/model Deployments were removed.
-PostgreSQL is not connected; the previously created `postgres-0` pod remains
-running but is outside the active app manifest, and its volume was left
-untouched.
+The active Kubernetes manifests now include a one-replica gateway and an
+authenticated M11 verdict Deployment/ClusterIP Service, plus gateway
+data/trace PVCs and NetworkPolicies. The gateway still uses SQLite and
+in-process run/cache state, so the former 2--6 replica HPA and non-service
+module Deployments were removed. PostgreSQL is not connected; the previously
+created `postgres-0` pod remains outside the active app manifest, and its
+volume was left untouched.
 
 On the local cluster, `deploy/gateway` successfully rolled out **1/1** using
 `localhost:5000/scopeverdict-gateway:20261206-final`. `/api/health` and

@@ -14,7 +14,9 @@ snapshot fixture and is not equivalent to current verified market research.
 
 ## Runtime shape
 
-The executable application is a single Node.js process:
+Local development runs the gateway as one Node.js process and computes
+verdicts in-process. Docker Compose and Kubernetes can additionally run the
+M11 verdict engine as an authenticated HTTP service:
 
 ```text
 Browser (React SPA)
@@ -26,15 +28,18 @@ server.ts (Express API + Vite dev middleware or static dist/)
         ├── m4/m5: scouts and outbound-fetch wrapper       ├── SQLite
         ├── m6/m7: retrieval and niche summaries           │   data/scopeverdict.db
         ├── m8/m9/m10: draft and dimension scoring         │
-        ├── m11/m12: verdict rules and guardrails          │
+        ├── m11: verdict computation ── HTTP (optional) ── Verdict service
+        ├── m12: guardrails                              │
         └── m13: metrics, trace files, replay and eval ────┘
 ```
 
-`server.ts` imports the backend modules directly. Run state and cache entries
-are in memory; records are persisted to SQLite and detailed trace steps are
-appended to JSONL files. The browser API client keeps the current token in
-JavaScript memory. No Redis client, Postgres driver, service-discovery client,
-or queue is wired into the application runtime.
+`server.ts` imports most backend modules directly. When
+`VERDICT_SERVICE_URL` is configured, workflow verdict calculations use the
+authenticated M11 HTTP service; local development without that setting keeps
+the in-process implementation. Run state and cache entries are in memory;
+records are persisted to SQLite and detailed trace steps are appended to JSONL
+files. Redis and PostgreSQL are not yet connected to the application runtime.
+The browser API client keeps the current token in JavaScript memory.
 
 Development runs Express and Vite together. Production mode serves `dist/`
 from Express after a frontend build. The separate `services/` Dockerfiles and
@@ -88,8 +93,9 @@ policy-tested.
 
 1. A user signs in and loads a profile and saved ideas.
 2. Discover or Validate creates an asynchronous in-memory run.
-3. The workflow uses the user's profile and calls local modules for search,
-   scoring, and verdict computation. Optional external calls are limited to
+3. The workflow uses the user's profile and calls local modules for search and
+   scoring. Verdict computation is local unless the authenticated M11 service
+   is configured. Optional external calls are limited to
    configured scorer/Gemini requests and scout APIs routed through M5.
 4. The M11 verdict engine reads `config/verdict-rules.json`; no LLM produces
    the final verdict label.
