@@ -4,6 +4,21 @@ import { connectSharedCache } from '../../src/server/cache/sharedCache';
 import { fetchThroughToolLayer } from '../../src/server/m5/toolLayer';
 import { requireInternalServiceAuth } from '../internalAuth';
 
+function isRequestHeaders(value: unknown): value is Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const entries = Object.entries(value);
+  return (
+    entries.length <= 20 &&
+    entries.every(
+      ([name, headerValue]) =>
+        /^[A-Za-z0-9-]{1,100}$/.test(name) &&
+        typeof headerValue === 'string' &&
+        headerValue.length <= 8192 &&
+        !/[\r\n]/.test(headerValue)
+    )
+  );
+}
+
 export function createToolsServiceApp(): express.Express {
   const app = express();
   app.use(express.json({ limit: '16kb' }));
@@ -19,6 +34,7 @@ export function createToolsServiceApp(): express.Express {
   app.post('/api/tools/fetch', async (req, res) => {
     const url: unknown = req.body?.url;
     const requestedTimeout: unknown = req.body?.timeoutMs;
+    const requestedHeaders: unknown = req.body?.headers;
     if (typeof url !== 'string' || !url.trim()) {
       res.status(400).json({ error: 'url must be a non-empty string.' });
       return;
@@ -30,12 +46,19 @@ export function createToolsServiceApp(): express.Express {
       res.status(400).json({ error: 'timeoutMs must be a number.' });
       return;
     }
+    if (requestedHeaders !== undefined && !isRequestHeaders(requestedHeaders)) {
+      res.status(400).json({ error: 'headers must be an object of safe string header values.' });
+      return;
+    }
     const timeoutMs =
       typeof requestedTimeout === 'number'
         ? Math.min(10000, Math.max(1000, requestedTimeout))
         : 6000;
     try {
-      const result = await fetchThroughToolLayer(url, { timeoutMs });
+      const result = await fetchThroughToolLayer(url, {
+        timeoutMs,
+        headers: requestedHeaders,
+      });
       res.status(result.ok ? 200 : 422).json(result);
     } catch (error) {
       console.error('External tool fetch failed:', error);

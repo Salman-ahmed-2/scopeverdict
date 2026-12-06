@@ -21,16 +21,14 @@ import type {
 
 const TRACES_DIR = path.resolve(process.env.SCOPEVERDICT_TRACES_DIR || 'traces');
 
-function ensureTracesDir(): void {
-  if (!fs.existsSync(TRACES_DIR)) {
-    fs.mkdirSync(TRACES_DIR, { recursive: true });
-  }
-}
-
-export function appendTraceRecord(record: TraceRecord): void {
-  ensureTracesDir();
-  const filePath = path.join(TRACES_DIR, `${record.run_id}.jsonl`);
-  fs.appendFileSync(filePath, `${JSON.stringify(record)}\n`, 'utf8');
+export async function appendTraceRecord(record: TraceRecord): Promise<void> {
+  await getDb().query(
+    `INSERT INTO trace_records (run_id, step_id, trace_json, created_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(run_id, step_id) DO UPDATE SET
+       trace_json = excluded.trace_json`,
+    [record.run_id, record.step_id, JSON.stringify(record), record.ts]
+  );
 }
 
 export async function upsertTraceIndex(params: {
@@ -72,8 +70,19 @@ export async function traceBelongsToUser(runId: string, userId: string): Promise
   return row?.user_id === userId;
 }
 
-export function readRunTrace(runId: string): TraceRecord[] {
+export async function readRunTrace(runId: string): Promise<TraceRecord[]> {
   const safeId = path.basename(runId);
+  if (safeId !== runId) return [];
+  const rows = (
+    await getDb().query<{ trace_json: string }>(
+      'SELECT trace_json FROM trace_records WHERE run_id = ? ORDER BY step_id',
+      [safeId]
+    )
+  ).rows;
+  if (rows.length > 0) {
+    return rows.map((row) => JSON.parse(row.trace_json) as TraceRecord);
+  }
+
   const filePath = path.resolve(TRACES_DIR, `${safeId}.jsonl`);
   if (!filePath.startsWith(TRACES_DIR + path.sep) || !fs.existsSync(filePath)) {
     return [];
@@ -86,15 +95,15 @@ export function readRunTrace(runId: string): TraceRecord[] {
   return lines.map((l) => JSON.parse(l) as TraceRecord);
 }
 
-export function replayRunFromTrace(runId: string): {
+export async function replayRunFromTrace(runId: string, persistedSteps?: TraceRecord[]): Promise<{
   ok: boolean;
   run_id: string;
   replayed_steps: number;
   deterministic_verdict_verified: boolean;
   steps: TraceRecord[];
   note: string;
-} {
-  const steps = readRunTrace(runId);
+}> {
+  const steps = persistedSteps || await readRunTrace(runId);
   if (steps.length === 0) {
     return {
       ok: false,
@@ -102,7 +111,7 @@ export function replayRunFromTrace(runId: string): {
       replayed_steps: 0,
       deterministic_verdict_verified: false,
       steps: [],
-      note: 'No trace JSONL found for this run_id.',
+      note: 'No persisted trace steps found for this run_id.',
     };
   }
   const replayed = steps.map((s) => ({

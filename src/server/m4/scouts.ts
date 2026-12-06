@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { fetchThroughToolLayer, sanitizeExternalText } from '../m5/toolLayer';
+import { sanitizeExternalText } from '../m5/toolLayer';
+import { fetchThroughConfiguredToolService } from '../m5/toolServiceClient';
 import type { IdeaCard } from '../schemas/contracts';
 
 export type ScoutSource = 'hackernews' | 'github' | 'stackoverflow' | 'ycombinator';
@@ -27,7 +28,7 @@ export async function runScout(source: ScoutSource, query: string): Promise<Scou
 
   if (source === 'hackernews') {
     const url = `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(cleanQuery)}&tags=story&hitsPerPage=8`;
-    const res = await fetchThroughToolLayer(url);
+    const res = await fetchThroughConfiguredToolService(url);
     if (res.ok && res.status === 200) {
       try {
         const parsed = JSON.parse(res.body) as {
@@ -79,7 +80,7 @@ export async function runScout(source: ScoutSource, query: string): Promise<Scou
     if (process.env.GITHUB_TOKEN) {
       headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
     }
-    const res = await fetchThroughToolLayer(url, { headers });
+    const res = await fetchThroughConfiguredToolService(url, { headers });
     if (res.ok && res.status === 200) {
       try {
         const parsed = JSON.parse(res.body) as {
@@ -131,7 +132,7 @@ export async function runScout(source: ScoutSource, query: string): Promise<Scou
     url.searchParams.set('site', 'stackoverflow');
     url.searchParams.set('pagesize', '8');
     url.searchParams.set('filter', 'withbody');
-    const res = await fetchThroughToolLayer(url.toString());
+    const res = await fetchThroughConfiguredToolService(url.toString());
     if (res.ok && res.status === 200) {
       let parsed: {
         items?: Array<{

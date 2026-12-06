@@ -43,3 +43,43 @@ jobs:
       - name: Validate Kubernetes YAML Manifests
         run: |
           python3 -c "import yaml, glob; [list(yaml.safe_load_all(open(f))) for f in glob.glob('k8s/*.yaml')]"
+
+  postgres-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: scopeverdict_test
+          POSTGRES_USER: scopeverdict_test
+          POSTGRES_PASSWORD: scopeverdict_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U scopeverdict_test -d scopeverdict_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://scopeverdict_test:scopeverdict_test_password@localhost:5432/scopeverdict_test
+      REDIS_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - name: Verify PostgreSQL adapter and migrations
+        run: npx --yes tsx --test src/server/db/postgres.integration.ts
+      - name: Verify Redis shared rate limiting
+        run: npx --yes tsx --test src/server/cache/sharedRateLimit.redis.integration.ts

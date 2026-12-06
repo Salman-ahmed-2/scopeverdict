@@ -34,6 +34,23 @@ services:
       timeout: 3s
       retries: 5
 
+  tools:
+    build:
+      context: .
+      dockerfile: services/tools/Dockerfile
+    environment:
+      PORT: "8002"
+      SERVICE_AUTH_TOKEN: ${SERVICE_AUTH_TOKEN:-local-dev-internal-token}
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8002/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
   gateway:
     build:
       context: .
@@ -42,12 +59,13 @@ services:
       - "3000:3000"
     environment:
       PORT: "3000"
-      NODE_ENV: production
+      NODE_ENV: ${NODE_ENV:-development}
       VERDICT_SERVICE_URL: http://verdict:8006
+      TOOLS_SERVICE_URL: http://tools:8002
       SERVICE_AUTH_TOKEN: ${SERVICE_AUTH_TOKEN:-local-dev-internal-token}
       DATABASE_URL: postgresql://${POSTGRES_USER:-scopeverdict}:${POSTGRES_PASSWORD:-scopeverdict_dev_password}@postgres:5432/${POSTGRES_DB:-scopeverdict}
       REDIS_URL: redis://redis:6379
-      SESSION_SECRET: ${SESSION_SECRET:-docker_dev_change_me}
+      SESSION_SECRET: ${SESSION_SECRET:-}
       BUDGET_DEFAULT_USD: ${BUDGET_DEFAULT_USD:-0.15}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
@@ -59,6 +77,8 @@ services:
       redis:
         condition: service_healthy
       verdict:
+        condition: service_healthy
+      tools:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]

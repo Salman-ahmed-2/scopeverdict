@@ -17,26 +17,31 @@ not be confused with independently verified market research.
 1. The client sends `POST /api/discover` with an optional `nicheWish` string.
    The route defaults an empty/missing value to `devtools`, checks the session,
    starts a run, and returns HTTP `202` with `{ runId, status }`.
-2. `startDiscoverRun()` creates a `run_<short-id>` object in the in-memory run
-   Map, sets the run budget from `BUDGET_DEFAULT_USD` (default `$0.15`), and
-   starts `executeDiscover()` without waiting for completion.
+2. `startDiscoverRun()` creates a `run_<short-id>` snapshot and sets the run
+   budget from `BUDGET_DEFAULT_USD` (default `$0.15`). With PostgreSQL it
+   transactionally enqueues the run for a worker; SQLite development starts
+   `executeDiscover()` in-process.
 3. Each recorded step is appended to the run, updates reported spend, writes one
    JSON object to the run's trace file, and emits an SSE `step` event.
 4. The client can retrieve state with `GET /api/runs/:id`, or subscribe to
    `GET /api/runs/:id/events`. A new SSE subscriber receives the run's buffered
    events followed by future events.
 5. On success, the run stores `discoverResult`, marks itself `completed`,
-   upserts a trace summary, and emits `complete`. On an exception, it records a
-   failure status and error and emits `error`.
+   upserts a trace summary, and persists the final state and event. On an
+   exception, it records a failure status and error and persists the error
+   event.
 
 The API checks that the authenticated user owns the run before returning its
-state or events. The live run object is not restored after a server restart.
+state or events. Completed state and event history survive restarts. PostgreSQL
+workers coordinate through leased queue rows; expired jobs are marked failed
+rather than replayed. SQLite's in-process runs interrupted while executing are
+marked failed on their first read.
 
 ## Execution details
 
 ```text
 POST /api/discover
-  └─ create in-memory run
+  └─ persist run; enqueue on PostgreSQL (or execute in-process with SQLite)
       ├─ read user profile
       ├─ sanitize niche wish
       ├─ M8: select target niche and retrieve initial evidence pool
@@ -126,7 +131,7 @@ thresholds, stability, confidence, sensitivity, and What-If suggestions.
   instrumentation values in code, not measured provider billing.
 - A database, retrieval, scorer, or verdict exception marks the run `failed`;
   the error message is exposed through run state and an SSE `error` event.
-- A failure before the trace-index upsert can still leave JSONL steps without a
+- A failure before the trace-index upsert can leave SQL trace steps without a
   completed summary row.
 - `discoverResult` is only assigned at the end of the successful workflow; a
   failed run may have partial steps but no partial survivor result.

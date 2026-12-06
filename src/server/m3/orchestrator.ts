@@ -14,8 +14,18 @@ import { loadVerdictRulesConfig } from '../m11/verdictEngine';
 import { checkBudgetApprovalRequired, screenUserInput } from '../m12/criticGuardrails';
 import { appendTraceRecord, upsertTraceIndex } from '../m13/agenticOps';
 import type { EvidenceItem, TraceRecord, VerdictResult } from '../schemas/contracts';
+import {
+  claimWorkflowJob,
+  completeWorkflowJob,
+  enqueueWorkflowJob,
+  failExpiredWorkflowJobs,
+  failWorkflowJob,
+  renewWorkflowJobLease,
+  type WorkflowJob,
+} from './workflowQueue';
 
 export type RunStatus =
+  | 'queued'
   | 'running'
   | 'awaiting_question'
   | 'awaiting_approval'
@@ -68,28 +78,110 @@ export interface OrchestratorRun {
     evidenceItems: EvidenceItem[];
   };
   error?: string;
-  subscribers: Set<Response>;
+  subscribers: Map<Response, { cursor: number; timer?: NodeJS.Timeout }>;
 }
 
 const runs = new Map<string, OrchestratorRun>();
+const activeRuns = new Set<string>();
+const activeWorkflowJobs = new Map<string, WorkflowJob>();
+const refreshingRuns = new Set<string>();
+let workerTimer: NodeJS.Timeout | undefined;
+let workerTickInProgress = false;
 
-function emitRunEvent(run: OrchestratorRun, type: RunEvent['type'], data: Record<string, unknown>): void {
+async function persistRun(run: OrchestratorRun): Promise<void> {
+  const db = getDb();
+  const state = { ...run, subscribers: undefined };
+  const now = new Date().toISOString();
+  const activeJob = activeWorkflowJobs.get(run.runId);
+  const writeSnapshot = async (): Promise<void> => {
+    if (activeJob) {
+      const owner = (
+        await db.query<{ job_id: string }>(
+          `SELECT job_id FROM workflow_jobs
+           WHERE job_id = ? AND status = 'processing'
+             AND lock_token = ? AND locked_until >= ?
+           FOR UPDATE`,
+          [activeJob.jobId, activeJob.lockToken, now]
+        )
+      ).rows[0];
+      if (!owner) throw new Error(`Workflow worker no longer owns run ${run.runId}.`);
+    }
+
+    await db.query(
+      `INSERT INTO workflow_runs
+         (run_id, user_id, workflow, status, state_json, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(run_id) DO UPDATE SET
+         status = excluded.status,
+         state_json = excluded.state_json,
+         updated_at = excluded.updated_at`,
+      [
+        run.runId,
+        run.userId,
+        run.workflow,
+        run.status,
+        JSON.stringify(state),
+        now,
+        now,
+      ]
+    );
+  };
+
+  if (activeJob && db.dialect === 'postgres') {
+    await db.transaction(writeSnapshot);
+  } else {
+    await writeSnapshot();
+  }
+}
+
+async function emitRunEvent(
+  run: OrchestratorRun,
+  type: RunEvent['type'],
+  data: Record<string, unknown>
+): Promise<void> {
   const evt: RunEvent = { type, ts: new Date().toISOString(), data };
   run.events.push(evt);
-  const payload = `event: ${type}\ndata: ${JSON.stringify(evt)}\n\n`;
-  for (const res of run.subscribers) {
+  await persistRun(run);
+  for (const [res, subscription] of run.subscribers) {
     try {
-      res.write(payload);
+      while (subscription.cursor < run.events.length) {
+        const next = run.events[subscription.cursor];
+        res.write(`event: ${next.type}\ndata: ${JSON.stringify(next)}\n\n`);
+        subscription.cursor += 1;
+      }
     } catch {
+      if (subscription.timer) clearInterval(subscription.timer);
       run.subscribers.delete(res);
     }
   }
 }
 
-function addTraceStep(
+function hydrateRun(
+  saved: Omit<OrchestratorRun, 'subscribers'>,
+  subscribers?: OrchestratorRun['subscribers']
+): OrchestratorRun {
+  return {
+    ...saved,
+    subscribers: subscribers || new Map<Response, { cursor: number; timer?: NodeJS.Timeout }>(),
+  };
+}
+
+async function loadPersistedRun(runId: string): Promise<OrchestratorRun | undefined> {
+  const row = (
+    await getDb().query<{ state_json: string }>(
+      'SELECT state_json FROM workflow_runs WHERE run_id = ?',
+      [runId]
+    )
+  ).rows[0];
+  if (!row) return undefined;
+  const saved = JSON.parse(row.state_json) as Omit<OrchestratorRun, 'subscribers'>;
+  return hydrateRun(saved, runs.get(runId)?.subscribers);
+}
+
+async function addTraceStep(
   run: OrchestratorRun,
   partial: Omit<TraceRecord, 'run_id' | 'step_id' | 'ts'>
-): TraceRecord {
+): Promise<TraceRecord> {
   const record: TraceRecord = {
     run_id: run.runId,
     step_id: run.steps.length + 1,
@@ -98,8 +190,8 @@ function addTraceStep(
   };
   run.steps.push(record);
   run.spentUsd = Math.round((run.spentUsd + record.cost_usd) * 100000) / 100000;
-  appendTraceRecord(record);
-  emitRunEvent(run, 'step', {
+  await appendTraceRecord(record);
+  await emitRunEvent(run, 'step', {
     step_id: record.step_id,
     agent: record.agent,
     kind: record.kind,
@@ -113,12 +205,62 @@ function addTraceStep(
   return record;
 }
 
-export function getRun(runId: string): OrchestratorRun | undefined {
-  return runs.get(runId);
+export async function getRun(runId: string): Promise<OrchestratorRun | undefined> {
+  const cached = runs.get(runId);
+  if (cached && (getDb().dialect !== 'postgres' || activeRuns.has(runId))) {
+    return cached;
+  }
+
+  const run = await loadPersistedRun(runId);
+  if (!run) return undefined;
+  if (run.status === 'running' && getDb().dialect !== 'postgres') {
+    run.status = 'failed';
+    run.error = 'Run was interrupted by a process restart and cannot be resumed.';
+    await upsertTraceIndex({
+      run_id: run.runId,
+      user_id: run.userId,
+      workflow: run.workflow,
+      cost_usd: run.spentUsd,
+      latency_ms: 0,
+      status: 'failed',
+    });
+    run.events.push({
+      type: 'error',
+      ts: new Date().toISOString(),
+      data: { error: run.error },
+    });
+    await persistRun(run);
+  }
+  runs.set(runId, run);
+  return run;
 }
 
-export function subscribeToRun(runId: string, res: Response): boolean {
-  const run = runs.get(runId);
+async function refreshRunFromDatabase(runId: string): Promise<void> {
+  if (activeRuns.has(runId) || refreshingRuns.has(runId)) return;
+  refreshingRuns.add(runId);
+  try {
+    const fresh = await loadPersistedRun(runId);
+    if (!fresh) return;
+    runs.set(runId, fresh);
+    for (const [res, subscription] of fresh.subscribers) {
+      try {
+        while (subscription.cursor < fresh.events.length) {
+          const evt = fresh.events[subscription.cursor];
+          res.write(`event: ${evt.type}\ndata: ${JSON.stringify(evt)}\n\n`);
+          subscription.cursor += 1;
+        }
+      } catch {
+        if (subscription.timer) clearInterval(subscription.timer);
+        fresh.subscribers.delete(res);
+      }
+    }
+  } finally {
+    refreshingRuns.delete(runId);
+  }
+}
+
+export async function subscribeToRun(runId: string, res: Response): Promise<boolean> {
+  const run = await getRun(runId);
   if (!run) return false;
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
@@ -129,11 +271,130 @@ export function subscribeToRun(runId: string, res: Response): boolean {
   for (const evt of run.events) {
     res.write(`event: ${evt.type}\ndata: ${JSON.stringify(evt)}\n\n`);
   }
-  run.subscribers.add(res);
+  const subscription: { cursor: number; timer?: NodeJS.Timeout } = {
+    cursor: run.events.length,
+  };
+  if (getDb().dialect === 'postgres') {
+    subscription.timer = setInterval(() => {
+      void refreshRunFromDatabase(runId).catch((error: unknown) => {
+        console.error(`Failed to refresh workflow events for ${runId}:`, error);
+      });
+    }, 1000);
+    subscription.timer.unref();
+  }
+  run.subscribers.set(res, subscription);
   res.on('close', () => {
+    if (subscription.timer) clearInterval(subscription.timer);
     run.subscribers.delete(res);
   });
   return true;
+}
+
+async function scheduleRun(
+  run: OrchestratorRun,
+  workflow: WorkflowJob['workflow'],
+  payload: Record<string, unknown>
+): Promise<void> {
+  const db = getDb();
+  if (db.dialect === 'postgres') {
+    run.status = 'queued';
+    await db.transaction(async () => {
+      await persistRun(run);
+      await enqueueWorkflowJob(run.runId, workflow, payload);
+    });
+  } else {
+    await persistRun(run);
+  }
+  runs.set(run.runId, run);
+}
+
+async function executeWorkflowJob(job: WorkflowJob): Promise<void> {
+  const run = await loadPersistedRun(job.runId);
+  if (!run) {
+    const failed = await failWorkflowJob(job, 'Workflow run snapshot was not found.');
+    if (!failed) {
+      console.error(`Could not fail missing workflow snapshot job ${job.jobId}; its lease is no longer valid.`);
+    }
+    return;
+  }
+
+  runs.set(run.runId, run);
+  activeRuns.add(run.runId);
+  activeWorkflowJobs.set(run.runId, job);
+  const heartbeat = setInterval(() => {
+    void renewWorkflowJobLease(job).then((renewed) => {
+      if (!renewed) {
+        console.error(`Workflow worker lost the lease for run ${job.runId}.`);
+      }
+    }).catch((error: unknown) => {
+      console.error(`Failed to renew workflow lease for run ${job.runId}:`, error);
+    });
+  }, 20_000);
+  heartbeat.unref();
+
+  try {
+    run.status = 'running';
+    await persistRun(run);
+    if (job.workflow === 'discover') {
+      const nicheWish = job.payload.nicheWish;
+      if (typeof nicheWish !== 'string') {
+        throw new Error('Discover workflow job is missing its niche wish.');
+      }
+      await executeDiscover(run, nicheWish);
+    } else {
+      await continueValidateRun(
+        run,
+        job.payload.clarifiedDone === true,
+        job.payload.approvalGranted === true
+      );
+    }
+    await completeWorkflowJob(job);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Workflow job failed.';
+    run.status = 'failed';
+    run.error = message;
+    try {
+      await emitRunEvent(run, 'error', { error: message });
+    } catch (persistError) {
+      console.error(`Failed to persist workflow failure for run ${job.runId}:`, persistError);
+    }
+    const failed = await failWorkflowJob(job, message);
+    if (!failed) {
+      console.error(`Could not record failure for workflow job ${job.jobId}; its lease is no longer valid.`);
+    }
+  } finally {
+    clearInterval(heartbeat);
+    activeRuns.delete(run.runId);
+    activeWorkflowJobs.delete(run.runId);
+  }
+}
+
+async function workflowWorkerTick(): Promise<void> {
+  if (workerTickInProgress || getDb().dialect !== 'postgres') return;
+  workerTickInProgress = true;
+  try {
+    await failExpiredWorkflowJobs();
+    const job = await claimWorkflowJob();
+    if (job) await executeWorkflowJob(job);
+  } catch (error) {
+    console.error('Workflow queue worker failed:', error);
+  } finally {
+    workerTickInProgress = false;
+  }
+}
+
+export function startWorkflowWorker(): void {
+  if (getDb().dialect !== 'postgres' || workerTimer) return;
+  void workflowWorkerTick();
+  workerTimer = setInterval(() => {
+    void workflowWorkerTick();
+  }, 500);
+  workerTimer.unref();
+}
+
+export function stopWorkflowWorker(): void {
+  if (workerTimer) clearInterval(workerTimer);
+  workerTimer = undefined;
 }
 
 export async function startDiscoverRun(
@@ -151,11 +412,10 @@ export async function startDiscoverRun(
     spentUsd: 0,
     steps: [],
     events: [],
-    subscribers: new Set(),
+    subscribers: new Map(),
   };
-  runs.set(runId, run);
-
-  void executeDiscover(run, nicheWish);
+  await scheduleRun(run, 'discover', { nicheWish });
+  if (getDb().dialect !== 'postgres') void executeDiscover(run, nicheWish);
   return run;
 }
 
@@ -165,7 +425,7 @@ async function executeDiscover(run: OrchestratorRun, rawWish: string): Promise<v
     const profile = await getProfile(run.userId);
     const screen = screenUserInput(rawWish);
 
-    addTraceStep(run, {
+    await addTraceStep(run, {
       parent_step: null,
       agent: 'critic_guardrails',
       kind: 'decision',
@@ -184,7 +444,7 @@ async function executeDiscover(run: OrchestratorRun, rawWish: string): Promise<v
 
     const debate = await runIdeationDebate(profile, screen.cleanText);
 
-    addTraceStep(run, {
+    await addTraceStep(run, {
       parent_step: 1,
       agent: 'idea_generator',
       kind: 'llm_call',
@@ -210,7 +470,7 @@ async function executeDiscover(run: OrchestratorRun, rawWish: string): Promise<v
         limit: 6,
       });
 
-      addTraceStep(run, {
+      await addTraceStep(run, {
         parent_step: 2,
         agent: 'knowledge_base',
         kind: 'tool_call',
@@ -243,7 +503,7 @@ async function executeDiscover(run: OrchestratorRun, rawWish: string): Promise<v
       );
 
       for (const am of valOut.agentMetrics) {
-        addTraceStep(run, {
+        await addTraceStep(run, {
           parent_step: 2,
           agent: am.agent,
           kind: 'llm_call',
@@ -294,7 +554,7 @@ async function executeDiscover(run: OrchestratorRun, rawWish: string): Promise<v
         verdict
       );
 
-      addTraceStep(run, {
+      await addTraceStep(run, {
         parent_step: 2,
         agent: 'verdict_engine',
         kind: 'decision',
@@ -342,7 +602,7 @@ async function executeDiscover(run: OrchestratorRun, rawWish: string): Promise<v
       status: 'completed',
     });
 
-    emitRunEvent(run, 'complete', { discoverResult: run.discoverResult });
+    await emitRunEvent(run, 'complete', { discoverResult: run.discoverResult });
   } catch (err) {
     run.status = 'failed';
     run.error = err instanceof Error ? err.message : 'Discover workflow failed';
@@ -354,7 +614,11 @@ async function executeDiscover(run: OrchestratorRun, rawWish: string): Promise<v
       latency_ms: Date.now() - startedAt,
       status: 'failed',
     });
-    emitRunEvent(run, 'error', { error: run.error });
+    try {
+      await emitRunEvent(run, 'error', { error: run.error });
+    } catch (persistError) {
+      console.error('Failed to persist discover run failure:', persistError);
+    }
   }
 }
 
@@ -386,11 +650,15 @@ export async function startValidateRun(
     steps: [],
     events: [],
     validateContext: cleanContext,
-    subscribers: new Set(),
+    subscribers: new Map(),
   };
-  runs.set(runId, run);
-
-  void continueValidateRun(run, Boolean(options?.skipClarify), false);
+  await scheduleRun(run, 'validate', {
+    clarifiedDone: Boolean(options?.skipClarify),
+    approvalGranted: false,
+  });
+  if (getDb().dialect !== 'postgres') {
+    void continueValidateRun(run, Boolean(options?.skipClarify), false);
+  }
   return run;
 }
 
@@ -407,7 +675,7 @@ async function continueValidateRun(
       profile.hours_per_week * profile.weeks_available * profile.team_size;
 
     if (run.steps.length === 0) {
-      addTraceStep(run, {
+      await addTraceStep(run, {
         parent_step: null,
         agent: 'critic_guardrails',
         kind: 'decision',
@@ -435,7 +703,7 @@ async function continueValidateRun(
           : `Estimated effort (${ctx.estimatedHours}h) is near your ${availableHours}h capacity. Will your MVP use any restricted APIs, private PII, or paid GPU compute?`,
         reason: 'Answer directly determines the Risk hard gate and Feasibility margin.',
       };
-      emitRunEvent(run, 'question_required', { question: run.pendingQuestion });
+      await emitRunEvent(run, 'question_required', { question: run.pendingQuestion });
       return;
     }
 
@@ -450,7 +718,7 @@ async function continueValidateRun(
           budgetLimitUsd: gate.limitUsd,
           reason: `Live multi-platform deep search + hosted rubric verification projects $${gate.projectedTotalUsd.toFixed(2)} (exceeds $${gate.limitUsd.toFixed(2)} default run cap).`,
         };
-        emitRunEvent(run, 'approval_required', { approval: run.pendingApproval });
+        await emitRunEvent(run, 'approval_required', { approval: run.pendingApproval });
         return;
       }
     }
@@ -461,7 +729,7 @@ async function continueValidateRun(
       if (scoutRes.cards.length > 0) {
         await ingestCards(scoutRes.cards, 'on-demand-scout');
       }
-      addTraceStep(run, {
+      await addTraceStep(run, {
         parent_step: 1,
         agent: 'scout_agents',
         kind: 'tool_call',
@@ -491,7 +759,7 @@ async function continueValidateRun(
     const strongEvidence = searchRes.items.filter((e) => (e.score ?? 0) >= 0.032);
     const usedEvidence = strongEvidence.length > 0 ? strongEvidence : searchRes.items.slice(0, 1);
 
-    addTraceStep(run, {
+    await addTraceStep(run, {
       parent_step: 1,
       agent: 'knowledge_base',
       kind: 'tool_call',
@@ -511,7 +779,7 @@ async function continueValidateRun(
     // 4 Parallel Validation Scorers (M9 + M10)
     const valOut = await runParallelValidationAgents(ctx, profile, usedEvidence);
     for (const am of valOut.agentMetrics) {
-      addTraceStep(run, {
+      await addTraceStep(run, {
         parent_step: 2,
         agent: am.agent,
         kind: 'llm_call',
@@ -572,7 +840,7 @@ async function continueValidateRun(
     );
     await setSharedCache(vKey, saved.verdict, 15 * 60 * 1000);
 
-    addTraceStep(run, {
+    await addTraceStep(run, {
       parent_step: 2,
       agent: 'verdict_engine',
       kind: 'decision',
@@ -606,7 +874,7 @@ async function continueValidateRun(
       status: 'completed',
     });
 
-    emitRunEvent(run, 'complete', { validateResult: run.validateResult });
+    await emitRunEvent(run, 'complete', { validateResult: run.validateResult });
   } catch (err) {
     run.status = 'failed';
     run.error = err instanceof Error ? err.message : 'Validate workflow failed';
@@ -618,29 +886,112 @@ async function continueValidateRun(
       latency_ms: Date.now() - startedAt,
       status: 'failed',
     });
-    emitRunEvent(run, 'error', { error: run.error });
+    try {
+      await emitRunEvent(run, 'error', { error: run.error });
+    } catch (persistError) {
+      console.error('Failed to persist validation run failure:', persistError);
+    }
   }
 }
 
-export function answerRunQuestion(runId: string, answer: string): boolean {
-  const run = runs.get(runId);
+export async function answerRunQuestion(runId: string, answer: string): Promise<boolean> {
+  const run = await getRun(runId);
   if (!run || run.status !== 'awaiting_question' || !run.validateContext) {
     return false;
   }
   const clean = screenUserInput(answer).cleanText;
+  if (getDb().dialect === 'postgres') {
+    return queueValidateContinuation(runId, 'awaiting_question', {
+      answer: clean,
+      approvalGranted: false,
+    });
+  }
   if (run.pendingQuestion?.field === 'riskNotes') {
     run.validateContext.riskNotes = clean;
   }
   run.pendingQuestion = undefined;
   run.status = 'running';
+  await persistRun(run);
   void continueValidateRun(run, true, false);
   return true;
 }
 
+async function queueValidateContinuation(
+  runId: string,
+  expectedStatus: 'awaiting_question' | 'awaiting_approval',
+  options: { answer?: string; decision?: 'approve' | 'decline'; approvalGranted: boolean }
+): Promise<boolean> {
+  const db = getDb();
+  let updatedRun: OrchestratorRun | undefined;
+  const now = new Date().toISOString();
+  await db.transaction(async () => {
+    const row = (
+      await db.query<{ status: RunStatus; state_json: string }>(
+        'SELECT status, state_json FROM workflow_runs WHERE run_id = ?',
+        [runId]
+      )
+    ).rows[0];
+    if (!row || row.status !== expectedStatus) return;
+
+    const state = JSON.parse(row.state_json) as Omit<OrchestratorRun, 'subscribers'>;
+    if (options.answer !== undefined) {
+      if (!state.validateContext) return;
+      if (state.pendingQuestion?.field === 'riskNotes') {
+        state.validateContext.riskNotes = options.answer;
+      }
+      state.pendingQuestion = undefined;
+    }
+    if (options.decision) {
+      if (options.decision === 'decline' && state.validateContext) {
+        state.validateContext.deepSearch = false;
+      }
+      const approval = state.pendingApproval;
+      await db.query(
+        `INSERT INTO approvals
+           (id, run_id, action, estimated_cost_usd, decision, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          `apr_${crypto.randomUUID().slice(0, 8)}`,
+          runId,
+          approval?.action || 'deep_search',
+          approval?.estimatedCostUsd || 0,
+          options.decision,
+          now,
+        ]
+      );
+      state.pendingApproval = undefined;
+    }
+
+    state.status = 'queued';
+    const updated = await db.query(
+      `UPDATE workflow_runs
+       SET status = 'queued', state_json = ?, updated_at = ?
+       WHERE run_id = ? AND status = ?`,
+      [JSON.stringify(state), now, runId, expectedStatus]
+    );
+    if (updated.rowCount !== 1) return;
+    await enqueueWorkflowJob(runId, 'validate', {
+      clarifiedDone: true,
+      approvalGranted: options.approvalGranted,
+    });
+    updatedRun = hydrateRun(state, runs.get(runId)?.subscribers);
+  });
+
+  if (!updatedRun) return false;
+  runs.set(runId, updatedRun);
+  return true;
+}
+
 export async function resolveRunApproval(runId: string, decision: 'approve' | 'decline'): Promise<boolean> {
-  const run = runs.get(runId);
+  const run = await getRun(runId);
   if (!run || run.status !== 'awaiting_approval') {
     return false;
+  }
+  if (getDb().dialect === 'postgres') {
+    return queueValidateContinuation(runId, 'awaiting_approval', {
+      decision,
+      approvalGranted: decision === 'approve',
+    });
   }
   const db = getDb();
   await db.query(
@@ -662,11 +1013,13 @@ export async function resolveRunApproval(runId: string, decision: 'approve' | 'd
       run.validateContext.deepSearch = false;
     }
     run.status = 'running';
+    await persistRun(run);
     void continueValidateRun(run, true, false);
     return true;
   }
 
   run.status = 'running';
+  await persistRun(run);
   void continueValidateRun(run, true, true);
   return true;
 }
