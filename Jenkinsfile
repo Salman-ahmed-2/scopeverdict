@@ -8,7 +8,6 @@ pipeline {
   }
   triggers {
     pollSCM('H/2 * * * *')
-    cron('0 2 * * *')
   }
   stages {
     stage('Checkout') {
@@ -38,10 +37,11 @@ pipeline {
             kubectl apply -f k8s/configmap.yaml
             kubectl apply -f k8s/deployments.yaml
             kubectl apply -f k8s/networkpolicy.yaml
+            kubectl delete deployment/tool-layer deployment/verdict-engine deployment/model-server -n ${NAMESPACE} --ignore-not-found
+            kubectl delete hpa/gateway-hpa -n ${NAMESPACE} --ignore-not-found
+            kubectl delete ingress/scopeverdict-ingress -n ${NAMESPACE} --ignore-not-found
+            kubectl delete networkpolicy/allow-tool-layer-internet-egress -n ${NAMESPACE} --ignore-not-found
             kubectl set image deploy/gateway gateway=${K8S_REGISTRY}/scopeverdict-gateway:${TAG} -n ${NAMESPACE}
-            kubectl set image deploy/tool-layer tool-layer=${K8S_REGISTRY}/scopeverdict-tools:${TAG} -n ${NAMESPACE}
-            kubectl set image deploy/verdict-engine verdict-engine=${K8S_REGISTRY}/scopeverdict-verdict:${TAG} -n ${NAMESPACE}
-            kubectl set image deploy/model-server scorer=${K8S_REGISTRY}/scopeverdict-scorer:${TAG} -n ${NAMESPACE}
             kubectl rollout status deploy/gateway -n ${NAMESPACE} --timeout=120s
           '''
         }
@@ -51,18 +51,6 @@ pipeline {
       steps {
         withCredentials([file(credentialsId: 'kubeconfig-test', variable: 'KUBECONFIG')]) {
           sh 'bash ./scripts/smoke_test.sh'
-        }
-      }
-    }
-    stage('Nightly Evaluation Gate') {
-      when { triggeredBy 'TimerTrigger' }
-      steps {
-        withCredentials([file(credentialsId: 'kubeconfig-test', variable: 'KUBECONFIG')]) {
-          sh '''
-            kubectl delete job eval-harness -n ${NAMESPACE} --ignore-not-found
-            kubectl apply -f k8s/cronjobs-and-eval.yaml
-            bash ./scripts/check_eval.sh
-          '''
         }
       }
     }

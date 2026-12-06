@@ -35,10 +35,27 @@ and returns it with the configured rubric version. There are optional paths:
 
 The repository does not include trained model weights in the application
 runtime. `jobs/finetune/serve_scorer.py` is a fixed-score FastAPI example, not a
-loaded LoRA model. `jobs/finetune/build_dataset.py` generates formula-based
-examples; the checked-in evaluation JSON is reported data, not proof that this
-script trained the model that produced it. Treat optional model labels and
-cost/token telemetry as prototype instrumentation.
+loaded LoRA model. `jobs/finetune/build_dataset.py` now requires a supplied
+JSONL file of evidence-backed labels, separates reviewer-attested examples
+from training data by idea ID, and validates the minimum counts and score
+coverage. It does not create labels or verify that reviewer attestations are
+genuine. The checked-in evaluation JSON is explicitly unverified reported
+data, not proof that this script trained the model that produced it. Treat
+optional model labels and cost/token telemetry as prototype instrumentation.
+
+The builder expects one JSON object per line with `idea_id`, `idea`,
+`dimension`, `score`, `confidence`, `reason`, `evidence_ids`, and `evidence`.
+Each evidence item must provide an `evidence_id`, source label, and absolute
+HTTP(S) URL. Set `human_reviewed` to `false` for training rows. Evaluation rows
+must set it to `true` and include a pseudonymous `reviewer_id` and ISO 8601
+`reviewed_at` timestamp. Keep all rows for an idea in only one set. The builder
+requires at least 300 training rows, at least 60 reviewer-attested evaluation
+rows, all six dimensions in both sets, and integer score coverage from 0 to 5
+in the training set.
+
+```bash
+python3 jobs/finetune/build_dataset.py --input /path/to/reviewed-labels.jsonl
+```
 
 ## Active verdict configuration
 
@@ -116,9 +133,9 @@ scores, not promises that real-world project changes will achieve those scores.
 - `eval/retrieval/queries.json` contains 20 retrieval test queries.
   `src/server/m6/knowledgeBase.test.ts` computes matches and asserts Recall@5
   of at least 0.75.
-- `eval/finetune/benchmark_results.json` contains a checked-in model-comparison
-  summary. M13 reads and returns it as static JSON rather than reproducing the
-  model runs.
+- `eval/finetune/benchmark_results.json` contains an unverified, checked-in
+  model-comparison summary. M13 reads and returns it as static JSON rather than
+  reproducing the model runs.
 - The `retrievalBenchmark` summary in the AgenticOps harness currently includes
   fixed reported values; use the actual test run for a fresh retrieval result.
 

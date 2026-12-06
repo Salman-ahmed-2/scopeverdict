@@ -22,7 +22,9 @@ export function KnowledgeBaseView() {
   const [searching, setSearching] = useState(false);
 
   // Scout controls
-  const [scoutSource, setScoutSource] = useState<'hackernews' | 'github' | 'ycombinator'>('hackernews');
+  const [scoutSource, setScoutSource] = useState<
+    'hackernews' | 'github' | 'stackoverflow' | 'ycombinator'
+  >('hackernews');
   const [scoutQuery, setScoutQuery] = useState('kubernetes finops');
   const [scoutStatus, setScoutStatus] = useState<string | null>(null);
   const [scouting, setScouting] = useState(false);
@@ -151,6 +153,7 @@ export function KnowledgeBaseView() {
             <option value="all">All Sources</option>
             <option value="hackernews">Hacker News</option>
             <option value="github">GitHub</option>
+            <option value="stackoverflow">Stack Overflow</option>
             <option value="ycombinator">Y Combinator</option>
             <option value="producthunt">Product Hunt</option>
           </select>
@@ -270,11 +273,16 @@ export function KnowledgeBaseView() {
           <select
             aria-label="Scout source"
             value={scoutSource}
-            onChange={(e) => setScoutSource(e.target.value as 'hackernews' | 'github' | 'ycombinator')}
+            onChange={(e) =>
+              setScoutSource(
+                e.target.value as 'hackernews' | 'github' | 'stackoverflow' | 'ycombinator'
+              )
+            }
             className="px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
           >
             <option value="hackernews">Hacker News API</option>
             <option value="github">GitHub REST API</option>
+            <option value="stackoverflow">Stack Exchange API (Stack Overflow)</option>
             <option value="ycombinator">YC Snapshot</option>
           </select>
           <input

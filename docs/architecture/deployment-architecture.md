@@ -49,29 +49,38 @@ resolve the image dependencies without bypassing peer checks.
 
 ## Kubernetes manifests
 
-The `idea-validator` namespace includes manifests for a gateway deployment and
-service, gateway HPA, tool layer, verdict engine, model server, PostgreSQL
-StatefulSet with a PVC, ingress, default-deny egress policy, an evaluation job,
-and scheduled jobs. Some deployments refer to image tags such as
-`sha-placeholder`; the Jenkins pipeline is expected to replace the gateway
-image with a built tag.
+The active `idea-validator` manifests define one gateway Deployment and
+ClusterIP Service, with persistent volumes for SQLite data and trace files.
+The gateway runs one replica because workflow state and cache are process-local
+and SQLite is not a shared multi-replica database. The old HPA and the
+non-service tool/verdict/model Deployments have been removed from the active
+manifest. Jenkins cleans up those legacy Deployments and deploys only the
+gateway image. `k8s/cronjobs-and-eval.yaml` remains an experimental example and
+is not applied by the pipeline.
 
 Manifest review notes:
 
-- The application has no Postgres adapter or initialization wiring. The
-  database container in the manifest is therefore not a usable persistence
-  backend for the shipped gateway.
+- The application has no Postgres adapter or initialization wiring.
+  PostgreSQL is not part of the active application manifest or a usable
+  persistence backend for the shipped gateway. Previously created StatefulSets
+  and their PVCs are not automatically deleted, to avoid destroying data.
 - There is no Redis deployment in the listed Kubernetes workload, and the
   application cache is process-local.
 - The TypeScript module containers do not expose the HTTP service interfaces
   that a microservice gateway would need.
-- The default-deny policy permits DNS and broad pod-to-pod egress within the
-  namespace. The tool-layer policy allows outbound TCP 443 to broad public IP
-  ranges except the listed private ranges; it does not constrain egress to the
-  M5 hostname allow-list.
-- A NetworkPolicy only has the intended effect with a supporting Kubernetes
-  network plugin; this repository does not verify a live cluster or policy
-  enforcement.
+- M5 runs inside the gateway process, so Kubernetes cannot isolate its
+  outbound requests from other code in that pod. The NetworkPolicy allows
+  gateway HTTPS egress (excluding private and link-local ranges), DNS, and
+  namespace-local pod traffic; it blocks external egress from other pods.
+- Calico v3.33.1 is installed on the local single-node Docker Desktop cluster
+  with the observed `10.244.0.0/24` pod CIDR; kindnet was removed. The gateway
+  and CoreDNS were recreated on Calico. A permitted gateway HTTPS request to
+  Stack Exchange returned HTTP 200. A new non-gateway pod resolved DNS but its
+  Stack Exchange HTTPS request timed out under the default-deny policy, so both
+  paths were verified for S11.
+- This was a targeted migration, not a restart of every existing cluster
+  workload. Unrelated pods and the disconnected PostgreSQL pod were left
+  running and were not individually migrated or policy-tested.
 - The gateway expects configuration in `verdict-config`, but its manifest
   environment settings and application configuration loader are not a complete
   secret/configuration deployment solution.
@@ -85,7 +94,7 @@ the chosen CNI.
 
 `.github/workflows/pr-checks.yml` runs for pull requests targeting `main`:
 
-1. Node 22 setup and `npm ci`.
+1. Node 22 setup and `npm ci --legacy-peer-deps` using the tracked lockfile.
 2. `npm run lint`, `npm run build`, and focused tests for M5, M6, M11, M12, and
    M13.
 3. Builds the seven service images and runs a Trivy scan that fails for
@@ -99,11 +108,13 @@ Postgres/Redis support, live egress restrictions, or model quality.
 
 ## Jenkins pipeline
 
-`Jenkinsfile` checks out code, builds and tags images, pushes them with
-`scripts/push_images.sh`, applies the namespace/config/deployment/network
-manifests, updates the gateway deployment, and runs a smoke test via
-`scripts/smoke_test.sh`. A timer path applies evaluation CronJobs and runs
-`scripts/check_eval.sh`; failure attempts a gateway rollout undo.
+`Jenkinsfile` checks out code, builds and tags the module image artifacts,
+pushes them with `scripts/push_images.sh`, applies the namespace/config/active
+deployment/network manifests, removes legacy non-service Deployments and HPA,
+updates only the gateway Deployment, and runs a smoke test via
+`scripts/smoke_test.sh`. Failure attempts a gateway rollout undo. The old
+nightly evaluation path has been disabled because its Job invokes a library
+image rather than a working evaluation service.
 
 This pipeline requires configured Jenkins credentials, a Docker registry,
 cluster access, kubectl, and compatible manifests. It is not executed by local
@@ -120,7 +131,8 @@ before relying on rollout or rollback behavior.
 4. If progressing toward Kubernetes, first complete and test the Postgres/cache
    adapters and HTTP service boundaries.
 5. Apply manifests to a disposable cluster with a known NetworkPolicy-capable
-   CNI; test both permitted and denied egress from each pod.
+   CNI; test permitted HTTPS from the gateway and denied external egress from a
+   non-gateway pod.
 6. Only then enable public ingress and configure secrets, TLS, backups, alerts,
    resource limits, and rollout recovery.
 
