@@ -47,7 +47,7 @@ operation routes require `Authorization: Bearer <SERVICE_AUTH_TOKEN>`. Their `/a
 | M3 orchestrator | 8001 | `POST /api/runs/:runId/question`, `POST /api/runs/:runId/approval` | Resumes a waiting run with an answer or `approve`/`decline` decision. |
 | M5 tools | 8002 | `POST /api/tools/fetch` | Accepts `{ url, timeoutMs?, headers? }`; validates optional upstream header names/values, then applies URL checks, DNS pinning, robots rules, response bounds, rate limit, caches, timeout, redirect revalidation, and sanitization. Returns 422 when an external fetch is blocked or fails. |
 | M6 knowledge base | 8003 | `GET /api/knowledge/stats`, `POST /api/knowledge/search` | Reads SQLite KB statistics or searches with `{ query, source?, niche?, afterDate?, limit? }`. |
-| M10 scorer example | 8004 | `GET /health`, `GET /ready`, `POST /score` | Returns fixed example scores; this is not a trained model and relies on cluster network policy rather than service-token auth. |
+| M10 scorer | 8004 | `GET /health`, `GET /ready`, `POST /score` | Loads the configured QLoRA adapter and Hugging Face base model at startup; readiness remains unavailable until loading succeeds. Requests are unauthenticated and must remain on a trusted local/internal network. |
 | M13 AgenticOps | 8007 | `GET /api/ops/metrics`, `GET /api/ops/drift`, `GET /api/ops/traces/:runId?userId=...` | Returns local prototype metrics, drift output, or an ownership-checked trace. |
 
 M6 and M13 read the shared SQLite/trace volumes in Kubernetes. These APIs

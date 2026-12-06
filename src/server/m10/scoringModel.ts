@@ -180,7 +180,7 @@ export async function scoreDimensionWithModel(req: ScorerRequest): Promise<Score
           evidence: req.evidence,
           features: req.features,
         }),
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(180_000),
       });
       if (resp.ok) {
         const parsed = await resp.json();
