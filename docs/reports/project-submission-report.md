@@ -18,9 +18,11 @@ adjustments, and operational traces. Compared with the target architecture in
 the project specification, deployment decomposition is partial: the gateway
 serves the React/Vite frontend and most API/workflow modules, while M11 verdict
 computation is now an authenticated HTTP service in Compose/Kubernetes.
-Persistence remains SQLite with process-local run/cache state and file-based
-traces. M1–M14 are responsibility labels, not all deployed microservices.
-Compose Redis and PostgreSQL are not connected to application data/cache.
+Persistence remains SQLite with process-local run state, Redis-backed M5
+response caching, and file-based traces. M1–M14 are responsibility labels,
+not all deployed microservices.
+Redis backs only the M5 external-response cache in the containerized path;
+PostgreSQL is not connected to persistence.
 
 Implemented end-to-end paths include profile and demo access, Discover and
 Validate workflows, knowledge-base search, six-dimension scoring, verdict
@@ -205,13 +207,13 @@ non-service Deployments/HPA/Ingress, and runs the gateway smoke test. Its
 invalid nightly evaluation path has been disabled; no nightly cluster
 evaluation is claimed.
 
-The active Kubernetes manifests now include a one-replica gateway and an
-authenticated M11 verdict Deployment/ClusterIP Service, plus gateway
-data/trace PVCs and NetworkPolicies. The gateway still uses SQLite and
-in-process run/cache state, so the former 2--6 replica HPA and non-service
-module Deployments were removed. PostgreSQL is not connected; the previously
-created `postgres-0` pod remains outside the active app manifest, and its
-volume was left untouched.
+The active Kubernetes manifests include one gateway, one authenticated M11
+verdict Deployment/ClusterIP Service, and one Redis Deployment/ClusterIP
+Service. Gateway data/trace use PVCs; Redis is an ephemeral cache. The gateway
+still uses SQLite and in-process run state/most cache keys. The former 2--6
+replica HPA and non-service module Deployments were removed.
+PostgreSQL is not connected; the previously created `postgres-0` pod remains
+outside the active app manifest, and its volume was left untouched.
 
 On the local cluster, `deploy/gateway` successfully rolled out **1/1** using
 `localhost:5000/scopeverdict-gateway:20261206-final`. `/api/health` and
@@ -251,7 +253,7 @@ The [screenshot checklist](./screenshot-evidence-checklist.md) lists all 22
 requested evidence captures. S12–S22 (`12-profile.png` through
 `22-finetuning-comparison.png`) are captured under `docs/screenshots/`.
 Previous S08–S10 images show obsolete deployment state and must be replaced.
-S11's allowed and denied paths are now verified, but its screenshot still needs
+S11's allowed and denied paths are verified, but its screenshot still needs
 to be captured from the live cluster.
 GitHub protections/PRs and Actions/Jenkins runs (S01–S07) require external CI
 captures. The repository has four ADRs

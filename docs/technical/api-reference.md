@@ -1,8 +1,9 @@
 # HTTP API Reference
 
-The API is implemented in `server.ts` and served by the same Express process
-as the browser application. Unless otherwise noted, request and response bodies
-are JSON. Product routes require a valid session token:
+The browser-facing API is implemented in `server.ts`. In Compose/Kubernetes,
+verdict calculation is also exposed by the separate internal M11 service.
+Unless otherwise noted, request and response bodies are JSON. Product routes
+require a valid session token:
 
 ```http
 Authorization: Bearer <token>
@@ -13,6 +14,44 @@ EventSource compatibility, but query tokens can be exposed in URLs and logs.
 Prefer the Authorization header where the client supports it. Resource routes
 for runs and ideas check that the requested record belongs to the authenticated
 user.
+
+## Internal M11 verdict service
+
+The verdict service listens on port `8006` and is intended for gateway
+service-to-service traffic, not direct browser use. The gateway enables this
+path with `VERDICT_SERVICE_URL` and sends the matching `SERVICE_AUTH_TOKEN`.
+Local development without `VERDICT_SERVICE_URL` uses the in-process engine.
+
+| Method and path | Auth | Behavior |
+|---|---:|---|
+| `GET /api/health` | No | Returns `{ status: "ok", service: "scopeverdict-verdict" }`. |
+| `POST /api/verdict/compute` | Internal bearer token | Accepts a `VerdictInput` JSON object and returns a deterministic `VerdictResult`. Missing/invalid token returns 401; malformed input returns 400; engine errors return 500. |
+
+The gateway client applies a five-second timeout and surfaces non-success
+responses instead of silently falling back to local computation.
+
+## Other internal service APIs
+
+These APIs are available on their listed ports for in-namespace callers. They
+are not browser-facing routes, and the gateway does not yet proxy its M3, M5,
+M6, or M13 operations through them. M3, M5, M6, and M13 operation routes
+require `Authorization: Bearer <SERVICE_AUTH_TOKEN>`. Their `/api/health` and
+`/api/ready` probes do not require a token.
+
+| Service | Port | Method and path | Behavior |
+|---|---:|---|---|
+| M3 orchestrator | 8001 | `POST /api/runs/discover` | Starts a process-local run from `{ userId, nicheWish }`; returns 202 with the run state. |
+| M3 orchestrator | 8001 | `POST /api/runs/validate` | Starts a run from `{ userId, context, skipClarify? }`, where context follows `ValidationIdeaContext`. |
+| M3 orchestrator | 8001 | `GET /api/runs/:runId`, `GET /api/runs/:runId/events` | Reads the run state or subscribes to its server-sent events. Run IDs exist only in this process. |
+| M3 orchestrator | 8001 | `POST /api/runs/:runId/question`, `POST /api/runs/:runId/approval` | Resumes a waiting run with an answer or `approve`/`decline` decision. |
+| M5 tools | 8002 | `POST /api/tools/fetch` | Accepts `{ url, timeoutMs? }`; applies the existing URL checks, rate limit, cache, timeout, redirect revalidation, and sanitizer. |
+| M6 knowledge base | 8003 | `GET /api/knowledge/stats`, `POST /api/knowledge/search` | Reads SQLite KB statistics or searches with `{ query, source?, niche?, afterDate?, limit? }`. |
+| M10 scorer example | 8004 | `GET /health`, `GET /ready`, `POST /score` | Returns fixed example scores; this is not a trained model and relies on cluster network policy rather than service-token auth. |
+| M13 AgenticOps | 8007 | `GET /api/ops/metrics`, `GET /api/ops/drift`, `GET /api/ops/traces/:runId?userId=...` | Returns local prototype metrics, drift output, or an ownership-checked trace. |
+
+M6 and M13 read the shared SQLite/trace volumes in Kubernetes. These APIs
+provide callable module boundaries, not distributed workflow durability or
+multi-node database support.
 
 The API rate counter is in-process and keyed by client IP. Health, readiness,
 and paths ending in `/events` bypass it. It is not a distributed limiter.

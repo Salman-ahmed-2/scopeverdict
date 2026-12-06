@@ -16,7 +16,7 @@ jobs:
       - run: npm run lint
       - run: npm run build
       - name: Run Deterministic Verdict Engine & Guardrail Tests
-        run: npx --yes tsx --test src/server/m11/verdictEngine.test.ts src/server/m11/verdictServiceClient.test.ts src/server/m5/toolLayer.test.ts src/server/m12/criticGuardrails.test.ts src/server/m13/agenticOps.test.ts
+        run: npx --yes tsx --test src/server/m11/verdictEngine.test.ts src/server/m11/verdictServiceClient.test.ts src/server/m5/toolLayer.test.ts src/server/m12/criticGuardrails.test.ts src/server/m13/agenticOps.test.ts services/http-services.test.ts
       - name: Retrieval Quality Gate (Recall@5 >= 0.75 across 20 queries)
         run: npx --yes tsx --test src/server/m6/knowledgeBase.test.ts
 
