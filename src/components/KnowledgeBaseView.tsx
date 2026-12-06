@@ -94,6 +94,9 @@ export function KnowledgeBaseView() {
         <p className="text-sm text-slate-600 mt-1">
           Hybrid BM25 + vector cosine search with Reciprocal Rank Fusion reranking across {stats?.totalCards.toLocaleString() || '1,560+'} deduplicated cards.
         </p>
+        <p className="text-xs text-amber-800 mt-2">
+          The offline corpus includes seed fixtures; verify sources independently before relying on evidence for a decision.
+        </p>
       </div>
 
       {stats && (

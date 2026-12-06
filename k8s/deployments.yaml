@@ -1,3 +1,25 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gateway-data-pvc
+  namespace: idea-validator
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gateway-traces-pvc
+  namespace: idea-validator
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -20,6 +42,9 @@ spec:
     spec:
       securityContext:
         runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        fsGroup: 101
       containers:
         - name: gateway
           image: registry/scopeverdict-gateway:sha-placeholder
@@ -28,6 +53,11 @@ spec:
           envFrom:
             - configMapRef:
                 name: verdict-config
+          volumeMounts:
+            - name: gateway-data
+              mountPath: /app/data
+            - name: gateway-traces
+              mountPath: /app/traces
           readinessProbe:
             httpGet:
               path: /api/ready
@@ -47,6 +77,13 @@ spec:
             limits:
               cpu: 500m
               memory: 512Mi
+      volumes:
+        - name: gateway-data
+          persistentVolumeClaim:
+            claimName: gateway-data-pvc
+        - name: gateway-traces
+          persistentVolumeClaim:
+            claimName: gateway-traces-pvc
 ---
 apiVersion: v1
 kind: Service
@@ -97,6 +134,8 @@ spec:
     spec:
       securityContext:
         runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
       containers:
         - name: tool-layer
           image: registry/scopeverdict-tools:sha-placeholder
@@ -127,6 +166,8 @@ spec:
     spec:
       securityContext:
         runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
       containers:
         - name: verdict-engine
           image: registry/scopeverdict-verdict:sha-placeholder
@@ -160,6 +201,8 @@ spec:
     spec:
       securityContext:
         runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
       containers:
         - name: scorer
           image: registry/scopeverdict-scorer:sha-placeholder
@@ -181,6 +224,15 @@ spec:
               cpu: 1000m
               memory: 1536Mi
 ---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgres-secret
+  namespace: idea-validator
+type: Opaque
+stringData:
+  POSTGRES_PASSWORD: "scopeverdict-test-password"
+---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -200,6 +252,12 @@ spec:
       containers:
         - name: postgres
           image: postgres:16-alpine
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: POSTGRES_PASSWORD
           ports:
             - containerPort: 5432
           volumeMounts:
