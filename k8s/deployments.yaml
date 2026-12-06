@@ -54,6 +54,14 @@ spec:
           envFrom:
             - configMapRef:
                 name: verdict-config
+          env:
+            - name: VERDICT_SERVICE_URL
+              value: http://verdict:8006
+            - name: SERVICE_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: scopeverdict-internal
+                  key: token
           volumeMounts:
             - name: gateway-data
               mountPath: /app/data
@@ -97,3 +105,68 @@ spec:
   ports:
     - port: 80
       targetPort: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: verdict
+  namespace: idea-validator
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: verdict
+  template:
+    metadata:
+      labels:
+        app: verdict
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+      containers:
+        - name: verdict
+          image: registry/scopeverdict-verdict:sha-placeholder
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8006
+          env:
+            - name: PORT
+              value: "8006"
+            - name: SERVICE_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: scopeverdict-internal
+                  key: token
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 8006
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 8006
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: verdict
+  namespace: idea-validator
+spec:
+  selector:
+    app: verdict
+  ports:
+    - port: 8006
+      targetPort: 8006
