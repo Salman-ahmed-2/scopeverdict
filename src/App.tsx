@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Compass,
+  Crown,
   Database,
   FileText,
   FlaskConical,
@@ -22,6 +23,7 @@ import { CompareView } from './components/CompareView';
 import { KnowledgeBaseView } from './components/KnowledgeBaseView';
 import { AgenticOpsView } from './components/AgenticOpsView';
 import { DocsView } from './components/DocsView';
+import { ThemeToggle } from './components/ThemeToggle';
 import { apiRequest, setAuthToken } from './utils/apiClient';
 import type { AuthUser, IdeaListItem, StudentProfile } from './types/api';
 
@@ -37,6 +39,8 @@ type NavTab =
   | 'docs';
 
 export default function App() {
+  const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const pageRef = useRef<HTMLDivElement>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [profile, setProfile] = useState<StudentProfile | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
@@ -46,6 +50,65 @@ export default function App() {
   const [cacheHitRate, setCacheHitRate] = useState<number>(0);
   const [runsTotal, setRunsTotal] = useState<number>(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  useEffect(() => {
+    const page = pageRef.current;
+    if (!page) return;
+
+    const revealTargets = Array.from(
+      page.querySelectorAll<HTMLElement>(':scope > * > *')
+    );
+    if (prefersReducedMotion || !('IntersectionObserver' in window)) {
+      revealTargets.forEach((element) => element.classList.add('is-visible'));
+      return;
+    }
+
+    revealTargets.forEach((element, index) => {
+      element.classList.add('scroll-reveal');
+      element.style.setProperty('--reveal-delay', `${Math.min(index * 70, 280)}ms`);
+    });
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-visible');
+            observer.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.08, rootMargin: '0px 0px -24px 0px' }
+    );
+    revealTargets.forEach((element) => observer.observe(element));
+
+    return () => observer.disconnect();
+  }, [activeTab, prefersReducedMotion, selectedIdeaId, user?.id]);
+
+  useEffect(() => {
+    window.scrollTo({
+      top: 0,
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+    });
+  }, [activeTab, prefersReducedMotion]);
+
+  useEffect(() => {
+    const updateScrollProgress = () => {
+      const scrollableHeight = document.documentElement.scrollHeight - window.innerHeight;
+      const progress = scrollableHeight > 0 ? window.scrollY / scrollableHeight : 0;
+      document.documentElement.style.setProperty(
+        '--scroll-progress',
+        String(Math.max(0, Math.min(1, progress)))
+      );
+    };
+
+    updateScrollProgress();
+    window.addEventListener('scroll', updateScrollProgress, { passive: true });
+    window.addEventListener('resize', updateScrollProgress);
+    return () => {
+      window.removeEventListener('scroll', updateScrollProgress);
+      window.removeEventListener('resize', updateScrollProgress);
+    };
+  }, []);
 
   const loadWorkspaceData = useCallback(async () => {
     try {
@@ -128,7 +191,8 @@ export default function App() {
       : navItems.find((n) => n.id === activeTab)?.label || 'Overview';
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
+    <div className="app-shell min-h-screen flex">
+      <div className="scroll-progress" aria-hidden="true" />
       {/* Sidebar */}
       <aside
         className={`fixed inset-y-0 left-0 z-30 w-64 bg-white border-r border-slate-200 flex flex-col transition-transform md:static md:translate-x-0 ${
@@ -136,9 +200,12 @@ export default function App() {
         }`}
       >
         <div className="h-14 px-5 border-b border-slate-200 flex items-center justify-between">
-          <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
-            ScopeVerdict
-          </span>
+          <div className="flex items-center gap-2.5">
+            <span className="royal-mark" aria-hidden="true"><Crown className="w-3.5 h-3.5" /></span>
+            <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
+              ScopeVerdict
+            </span>
+          </div>
           <button
             type="button"
             aria-label="Close navigation"
@@ -163,7 +230,7 @@ export default function App() {
                 }}
                 className={`w-full flex items-center gap-3 px-3 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                   isActive
-                    ? 'bg-slate-900 text-white'
+                    ? 'bg-[var(--pk)] text-[var(--cta-ink)] shadow-[var(--cta-shadow)]'
                     : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
@@ -208,6 +275,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
+            <ThemeToggle />
             <button
               type="button"
               onClick={() => setActiveTab('validate')}
@@ -219,6 +287,7 @@ export default function App() {
         </header>
 
         <main className="flex-1 p-6 max-w-6xl w-full mx-auto">
+          <div key={activeTab} ref={pageRef} className="page-transition">
           {activeTab === 'overview' && (
             <OverviewView
               profile={profile}
@@ -264,6 +333,7 @@ export default function App() {
           {activeTab === 'kb' && <KnowledgeBaseView />}
           {activeTab === 'ops' && <AgenticOpsView />}
           {activeTab === 'docs' && <DocsView />}
+          </div>
         </main>
       </div>
     </div>

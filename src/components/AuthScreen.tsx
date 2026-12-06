@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowRight, CheckCircle2, ShieldCheck } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Crown, ShieldCheck } from 'lucide-react';
 import { apiRequest, setAuthToken } from '../utils/apiClient';
 import type { AuthUser, StudentProfile } from '../types/api';
+import { ThemeToggle } from './ThemeToggle';
 
 interface AuthScreenProps {
   onAuthenticated: (user: AuthUser, profile: StudentProfile) => void;
@@ -56,16 +57,23 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
+    <div className="app-shell min-h-screen bg-slate-50 flex flex-col">
+      <div className="scroll-progress" aria-hidden="true" />
       <header className="border-b border-slate-200 bg-white px-6 py-4 flex items-center justify-between gap-8">
-        <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-          ScopeVerdict
-        </span>
+        <div className="flex items-center gap-2.5 shrink-0">
+          <span className="royal-mark" aria-hidden="true"><Crown className="w-3.5 h-3.5" /></span>
+          <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
+            ScopeVerdict
+          </span>
+        </div>
         <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
           <a href="#workflow" className="hover:text-slate-900 whitespace-nowrap shrink-0">Workflow</a>
           <a href="#engine" className="hover:text-slate-900 whitespace-nowrap shrink-0">Verdict Rules</a>
           <a href="#evidence" className="hover:text-slate-900 whitespace-nowrap shrink-0">Knowledge Base</a>
         </nav>
+        <div className="shrink-0">
+          <ThemeToggle />
+        </div>
         <div className="shrink-0">
           <button
             type="button"
@@ -230,7 +238,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               disabled={loading}
               className="w-full py-2 px-4 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100 transition-colors whitespace-nowrap"
             >
-              Continue as Demo Student (Ayesha Tariq)
+              Continue as Demo Student (Salman)
             </button>
           </div>
         </section>

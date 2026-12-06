@@ -68,6 +68,14 @@ function isPrivateOrBlockedHost(hostname: string): boolean {
     lower === '127.0.0.1' ||
     lower === '0.0.0.0' ||
     lower === '::1' ||
+    lower.startsWith('fe80:') ||
+    lower.startsWith('fc') ||
+    lower.startsWith('fd') ||
+    lower.startsWith('::ffff:127.') ||
+    lower.startsWith('::ffff:10.') ||
+    lower.startsWith('::ffff:169.254.') ||
+    lower.startsWith('::ffff:192.168.') ||
+    lower.startsWith('::ffff:172.') ||
     lower.endsWith('.local') ||
     lower.endsWith('.internal')
   ) {
@@ -168,14 +176,36 @@ export async function fetchThroughToolLayer(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options?.timeoutMs ?? 6000);
   try {
-    const resp = await fetch(check.url.toString(), {
-      headers: {
-        'User-Agent': 'ScopeVerdict-Academic-Bot/1.0 (NUCES-CS4032)',
-        Accept: 'application/json,text/plain',
-        ...(options?.headers || {}),
-      },
-      signal: controller.signal,
-    });
+    let currentUrl = check.url;
+    let resp: Response | null = null;
+    for (let redirectCount = 0; redirectCount <= 3; redirectCount += 1) {
+      resp = await fetch(currentUrl.toString(), {
+        headers: {
+          'User-Agent': 'ScopeVerdict-Academic-Bot/1.0 (NUCES-CS4032)',
+          Accept: 'application/json,text/plain',
+          ...(options?.headers || {}),
+        },
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+      if (resp.status < 300 || resp.status >= 400) break;
+      if (redirectCount === 3) {
+        return { ok: false, error: 'External fetch exceeded the redirect limit.' };
+      }
+      const location = resp.headers.get('location');
+      if (!location) {
+        return { ok: false, error: 'External redirect did not provide a Location header.' };
+      }
+      const redirectCheck = validateToolUrl(new URL(location, currentUrl).toString());
+      if (!redirectCheck.ok) {
+        toolTelemetry.blockedUrls += 1;
+        return redirectCheck;
+      }
+      currentUrl = redirectCheck.url;
+    }
+    if (!resp) {
+      return { ok: false, error: 'External fetch returned no response.' };
+    }
     const rawBody = await resp.text();
     const { sanitized, injectionDetected } = sanitizeExternalText(rawBody);
     // Preserve valid JSON when API response is JSON and clean; otherwise pass sanitized text
