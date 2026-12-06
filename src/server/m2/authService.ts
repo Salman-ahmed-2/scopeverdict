@@ -4,10 +4,20 @@ import { getDb } from '../db/database';
 import { computeProfileHash } from '../cache/cache';
 import type { StudentProfile } from '../schemas/contracts';
 
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length > 0
-    ? process.env.SESSION_SECRET
-    : crypto.randomBytes(32).toString('hex');
+export function resolveSessionSecret(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.SESSION_SECRET?.trim();
+  if (env.NODE_ENV === 'production') {
+    if (!configured) {
+      throw new Error('SESSION_SECRET must be configured in production.');
+    }
+    if (Buffer.byteLength(configured, 'utf8') < 32) {
+      throw new Error('SESSION_SECRET must be at least 32 bytes in production.');
+    }
+  }
+  return configured || crypto.randomBytes(32).toString('hex');
+}
+
+const SESSION_SECRET = resolveSessionSecret();
 
 export interface AuthUser {
   id: string;

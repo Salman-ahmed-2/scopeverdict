@@ -73,7 +73,7 @@ export function OverviewView({
           <div className="text-2xl font-semibold font-mono tabular-nums text-slate-900 mt-1">
             {runsTotal}
           </div>
-          <div className="text-xs text-slate-500 mt-1">Full JSONL traces</div>
+          <div className="text-xs text-slate-500 mt-1">SQL-backed traces</div>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-4">
           <div className="text-xs text-slate-500">Cache Hit Rate</div>

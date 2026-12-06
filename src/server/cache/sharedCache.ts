@@ -1,9 +1,26 @@
 import { createClient } from 'redis';
+import crypto from 'node:crypto';
 import { appCache } from './cache';
 
 type RedisClient = ReturnType<typeof createClient>;
 
 let redisClient: RedisClient | null = null;
+const localRateLimits = new Map<string, number[]>();
+let localRateLimitChecks = 0;
+
+const RATE_LIMIT_SCRIPT = `
+local nowParts = redis.call('TIME')
+local now = (nowParts[1] * 1000) + math.floor(nowParts[2] / 1000)
+local windowStart = now - tonumber(ARGV[1])
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', windowStart)
+local count = redis.call('ZCARD', KEYS[1])
+if count >= tonumber(ARGV[2]) then
+  return 0
+end
+redis.call('ZADD', KEYS[1], now, ARGV[3])
+redis.call('PEXPIRE', KEYS[1], ARGV[1])
+return 1
+`;
 
 export async function connectSharedCache(): Promise<void> {
   const url = process.env.REDIS_URL;
@@ -66,4 +83,44 @@ export async function invalidateSharedCachePrefix(prefix: string): Promise<void>
   for (const key of keys) {
     await redisClient.del(key);
   }
+}
+
+export async function checkSharedRateLimit(
+  key: string,
+  limit: number,
+  windowMs: number
+): Promise<boolean> {
+  if (!Number.isInteger(limit) || limit < 1 || !Number.isInteger(windowMs) || windowMs < 1) {
+    throw new Error('Rate limit and window must be positive integers.');
+  }
+  if (process.env.REDIS_URL) {
+    if (!redisClient?.isReady) {
+      throw new Error('Redis is configured but not connected for rate limiting.');
+    }
+    const allowed = await redisClient.eval(RATE_LIMIT_SCRIPT, {
+      keys: [`scopeverdict:ratelimit:${key}`],
+      arguments: [String(windowMs), String(limit), crypto.randomUUID()],
+    });
+    return Number(allowed) === 1;
+  }
+
+  const now = Date.now();
+  localRateLimitChecks += 1;
+  if (localRateLimitChecks % 256 === 0) {
+    for (const [storedKey, timestamps] of localRateLimits) {
+      if (!timestamps.some((timestamp) => now - timestamp < windowMs)) {
+        localRateLimits.delete(storedKey);
+      }
+    }
+  }
+  const recent = (localRateLimits.get(key) || []).filter(
+    (timestamp) => now - timestamp < windowMs
+  );
+  if (recent.length >= limit) {
+    localRateLimits.set(key, recent);
+    return false;
+  }
+  recent.push(now);
+  localRateLimits.set(key, recent);
+  return true;
 }

@@ -191,7 +191,7 @@ export function AgenticOpsView() {
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-900">Run Traces &amp; Deterministic Replay</h2>
-          <span className="text-xs text-slate-500">JSONL traces in traces/*.jsonl</span>
+          <span className="text-xs text-slate-500">Persisted SQL trace records</span>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
@@ -247,7 +247,7 @@ export function AgenticOpsView() {
               {replayNote && <span className="font-mono text-emerald-700">{replayNote}</span>}
             </div>
             {traceSteps.length === 0 ? (
-              <p className="text-xs text-slate-500">No JSONL trace records recorded for this run ID.</p>
+              <p className="text-xs text-slate-500">No trace records recorded for this run ID.</p>
             ) : (
               <div className="space-y-1.5">
                 {traceSteps.map((s) => (

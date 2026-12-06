@@ -6,6 +6,7 @@ COPY . .
 RUN npm run build
 
 FROM node:22-alpine
+ENV NODE_ENV=production
 RUN npm install --global npm@12.2.3
 RUN addgroup -S app && adduser -S app -G app
 WORKDIR /app

@@ -6,6 +6,7 @@ import {
   resolveRunApproval,
   startDiscoverRun,
   startValidateRun,
+  startWorkflowWorker,
   subscribeToRun,
   type OrchestratorRun,
 } from '../../src/server/m3/orchestrator';
@@ -117,53 +118,73 @@ export function createOrchestratorServiceApp(): express.Express {
     }
   });
 
-  app.get('/api/runs/:runId', (req, res) => {
-    const run = getRun(req.params.runId);
-    if (!run) {
-      res.status(404).json({ error: 'Run not found.' });
-      return;
+  app.get('/api/runs/:runId', async (req, res) => {
+    try {
+      const run = await getRun(req.params.runId);
+      if (!run) {
+        res.status(404).json({ error: 'Run not found.' });
+        return;
+      }
+      res.json(publicRun(run));
+    } catch (error) {
+      console.error('Orchestrator run could not be loaded:', error);
+      res.status(500).json({ error: 'Orchestrator run could not be loaded.' });
     }
-    res.json(publicRun(run));
   });
 
-  app.get('/api/runs/:runId/events', (req, res) => {
-    if (!subscribeToRun(req.params.runId, res)) {
-      res.status(404).json({ error: 'Run not found.' });
+  app.get('/api/runs/:runId/events', async (req, res) => {
+    try {
+      if (!(await subscribeToRun(req.params.runId, res))) {
+        res.status(404).json({ error: 'Run not found.' });
+      }
+    } catch (error) {
+      console.error('Orchestrator run events could not be loaded:', error);
+      res.status(500).json({ error: 'Orchestrator run events could not be loaded.' });
     }
   });
 
-  app.post('/api/runs/:runId/question', (req, res) => {
-    const answer: unknown = req.body?.answer;
-    if (typeof answer !== 'string' || !answer.trim() || answer.length > 2000) {
-      res.status(400).json({ error: 'Provide a non-empty answer of at most 2000 characters.' });
-      return;
+  app.post('/api/runs/:runId/question', async (req, res) => {
+    try {
+      const answer: unknown = req.body?.answer;
+      if (typeof answer !== 'string' || !answer.trim() || answer.length > 2000) {
+        res.status(400).json({ error: 'Provide a non-empty answer of at most 2000 characters.' });
+        return;
+      }
+      if (!(await getRun(req.params.runId))) {
+        res.status(404).json({ error: 'Run not found.' });
+        return;
+      }
+      if (!(await answerRunQuestion(req.params.runId, answer))) {
+        res.status(409).json({ error: 'Run is not waiting for a question answer.' });
+        return;
+      }
+      res.status(202).json({ accepted: true });
+    } catch (error) {
+      console.error('Orchestrator question could not be processed:', error);
+      res.status(500).json({ error: 'Orchestrator question could not be processed.' });
     }
-    if (!getRun(req.params.runId)) {
-      res.status(404).json({ error: 'Run not found.' });
-      return;
-    }
-    if (!answerRunQuestion(req.params.runId, answer)) {
-      res.status(409).json({ error: 'Run is not waiting for a question answer.' });
-      return;
-    }
-    res.status(202).json({ accepted: true });
   });
 
   app.post('/api/runs/:runId/approval', async (req, res) => {
-    const decision: unknown = req.body?.decision;
-    if (decision !== 'approve' && decision !== 'decline') {
-      res.status(400).json({ error: 'decision must be approve or decline.' });
-      return;
+    try {
+      const decision: unknown = req.body?.decision;
+      if (decision !== 'approve' && decision !== 'decline') {
+        res.status(400).json({ error: 'decision must be approve or decline.' });
+        return;
+      }
+      if (!(await getRun(req.params.runId))) {
+        res.status(404).json({ error: 'Run not found.' });
+        return;
+      }
+      if (!(await resolveRunApproval(req.params.runId, decision))) {
+        res.status(409).json({ error: 'Run is not waiting for approval.' });
+        return;
+      }
+      res.status(202).json({ accepted: true });
+    } catch (error) {
+      console.error('Orchestrator approval could not be processed:', error);
+      res.status(500).json({ error: 'Orchestrator approval could not be processed.' });
     }
-    if (!getRun(req.params.runId)) {
-      res.status(404).json({ error: 'Run not found.' });
-      return;
-    }
-    if (!(await resolveRunApproval(req.params.runId, decision))) {
-      res.status(409).json({ error: 'Run is not waiting for approval.' });
-      return;
-    }
-    res.status(202).json({ accepted: true });
   });
 
   return app;
@@ -171,6 +192,8 @@ export function createOrchestratorServiceApp(): express.Express {
 
 export async function startOrchestratorService(): Promise<void> {
   if (process.env.REDIS_URL) await connectSharedCache();
+  await getDb().healthCheck();
+  startWorkflowWorker();
   const port = Number(process.env.PORT || 8001);
   createOrchestratorServiceApp().listen(port, '0.0.0.0', () => {
     console.log(`Orchestrator service listening on port ${port}`);

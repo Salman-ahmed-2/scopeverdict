@@ -51,11 +51,12 @@ pipeline {
             printf '%s' "${SERVICE_AUTH_TOKEN}" | kubectl create secret generic scopeverdict-internal -n ${NAMESPACE} --from-file=token=/dev/stdin --dry-run=client -o yaml | kubectl apply -f -
             kubectl apply -f k8s/configmap.yaml
             sed -e "s|registry/|${K8S_REGISTRY}/|g" -e "s|:sha-placeholder|:${TAG}|g" k8s/deployments.yaml | kubectl apply -f -
+            sed -e "s|registry/|${K8S_REGISTRY}/|g" -e "s|:sha-placeholder|:${TAG}|g" k8s/cronjobs-and-eval.yaml | kubectl apply -f -
             kubectl apply -f k8s/networkpolicy.yaml
             kubectl delete deployment/tool-layer deployment/verdict-engine deployment/model-server -n ${NAMESPACE} --ignore-not-found
             kubectl delete hpa/gateway-hpa -n ${NAMESPACE} --ignore-not-found
             kubectl delete ingress/scopeverdict-ingress -n ${NAMESPACE} --ignore-not-found
-            kubectl delete networkpolicy/allow-tool-layer-internet-egress -n ${NAMESPACE} --ignore-not-found
+            kubectl delete networkpolicy/allow-tool-layer-internet-egress networkpolicy/allow-gateway-https-egress networkpolicy/allow-module-https-egress -n ${NAMESPACE} --ignore-not-found
             for svc in gateway orchestrator tools kb scorer verdict agentops; do
               kubectl rollout status deploy/${svc} -n ${NAMESPACE} --timeout=180s
             done
