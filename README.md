@@ -74,7 +74,8 @@ only when you want to configure optional integrations:
 | `GEMINI_API_KEY` | Hosted Gemini scoring fallback | Optional. A key is required for hosted scoring; do not commit it. |
 | `SCORER_URL` | Optional `/score` endpoint | The scorer client validates the response and falls through to its local/hosted path when unavailable. |
 | `GITHUB_TOKEN` | Higher GitHub API rate limits | Optional; used by GitHub scout requests. |
-| `DATABASE_URL`, `REDIS_URL` | Deployment placeholders | The current application code does not consume these to select Postgres or Redis. |
+| `DATABASE_URL` | Reserved PostgreSQL setting | The application still uses SQLite; PostgreSQL persistence is not implemented. |
+| `REDIS_URL` | Optional shared cache URL | When set, M5 outbound HTTP response caching uses Redis; other cache keys remain process-local. |
 | `PRODUCT_HUNT_TOKEN`, `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, `APP_URL` | Reserved integration settings | These are listed in the example environment, but are not used by the current application paths. |
 
 Never put secrets in frontend code, checked-in environment files, or sample
@@ -82,8 +83,8 @@ configuration. More about the architecture, endpoints, database, scoring, and
 operations is in the [documentation index](docs/README.md).
 
 To run the containerized gateway and the M11 verdict service together, use
-`docker compose up --build`. This requires Docker Compose; Redis is also
-started but is not yet connected to application caching.
+`docker compose up --build`. This requires Docker Compose; Redis is used by
+M5 for shared external-response caching.
 
 ## Common development commands
 
@@ -130,8 +131,11 @@ npx --yes tsx --test src/server/m13/agenticOps.test.ts
 
 Local development runs one Express process with backend modules imported into
 `server.ts`. Compose/Kubernetes additionally route M11 verdict computations to
-an authenticated HTTP service. The gateway still initializes SQLite and runs
-most workflow modules in-process; Redis and PostgreSQL are not connected.
+an authenticated HTTP service. Kubernetes also defines separate HTTP entry
+points for M3, M5, M6, M10's fixed-score example, and M13. The gateway still
+runs most workflows in-process and does not route them through those entry
+points. Redis is used for M5 response caching; PostgreSQL is not connected to
+persistence.
 
 The typical Validate path is:
 
@@ -153,11 +157,12 @@ See [System Overview](docs/architecture/system-overview.md) for boundaries and
 
 ## Containers and Kubernetes
 
-`docker compose up --build` starts the gateway and the authenticated M11
-verdict service. Redis also starts but is not yet connected to app caching;
-the gateway continues to use SQLite. The other Kubernetes service images are
-not yet independently callable services. Treat these manifests as work in
-progress, not as a verified production deployment. Read
+`docker compose up --build` starts the gateway, authenticated M11 verdict
+service, and Redis. The gateway uses Redis for shared M5 outbound-response
+caching, but continues to use SQLite for persistence and process-local caches
+for other keys. The other Kubernetes service images are not yet independently
+callable services. Treat these manifests as work in progress, not as a
+verified production deployment. Read
 [Deployment Architecture](docs/architecture/deployment-architecture.md)
 before deploying.
 

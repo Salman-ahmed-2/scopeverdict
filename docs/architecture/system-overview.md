@@ -36,10 +36,12 @@ server.ts (Express API + Vite dev middleware or static dist/)
 `server.ts` imports most backend modules directly. When
 `VERDICT_SERVICE_URL` is configured, workflow verdict calculations use the
 authenticated M11 HTTP service; local development without that setting keeps
-the in-process implementation. Run state and cache entries are in memory;
-records are persisted to SQLite and detailed trace steps are appended to JSONL
-files. Redis and PostgreSQL are not yet connected to the application runtime.
-The browser API client keeps the current token in JavaScript memory.
+the in-process implementation. M5 uses Redis for external-response cache
+entries when `REDIS_URL` is configured; other cache keys and run state remain
+in memory. Records are persisted to SQLite and detailed trace steps are
+appended to JSONL files. PostgreSQL is not connected to application
+persistence. The browser API client keeps the current token in JavaScript
+memory.
 
 Development runs Express and Vite together. Production mode serves `dist/`
 from Express after a frontend build. The separate `services/` Dockerfiles and

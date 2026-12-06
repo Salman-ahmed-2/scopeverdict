@@ -9,9 +9,9 @@ readiness certification.
 The local application has an end-to-end demo path for account
 access, Discover, Validate, saved ideas, deterministic verdicts, knowledge-base
 views, and operational screens. Many named modules are heuristic or
-template-based. Compose and Kubernetes now wire a standalone M11 verdict
-service to the gateway. Other module boundaries, trained-model runtime, and
-distributed persistence are not verified implementations.
+template-based. Compose and Kubernetes wire a standalone M11 verdict service
+and Redis-backed M5 response cache. Other module boundaries, trained-model
+runtime, and PostgreSQL persistence are not verified implementations.
 
 | Area | Status | Source evidence and boundary |
 |---|---|---|
@@ -28,7 +28,7 @@ distributed persistence are not verified implementations.
 | M11 verdict engine | **Local and standalone HTTP service paths tested** | `src/server/m11/verdictEngine.ts`, `src/server/m11/verdictServiceClient.ts`, `services/verdict/server.ts`; deterministic engine exposed through authenticated HTTP when configured. |
 | M12 guardrails | **Implemented as narrow heuristics** | `src/server/m12/criticGuardrails.ts`; regex sanitization, cited-ID checks, text overlap, and budget comparison. |
 | M13 operations | **Implemented for local process/files** | `src/server/m13/agenticOps.ts`; JSONL traces, SQL summaries, offline trace replay, metrics, and evaluation harness. |
-| M14 delivery assets | **Gateway + M11 service wired; full topology incomplete** | Compose and Kubernetes manifests include the authenticated M11 service; its HTTP contract has focused integration tests. PostgreSQL/Redis adapters, remaining module services, live-cluster service deployment, and rollback remain unverified or incomplete. |
+| M14 delivery assets | **Gateway + M11 service deployed; partial shared cache** | Compose and Kubernetes include the authenticated M11 service and Redis; M5 response caching can use Redis. A live Kubernetes Discover workflow was tested. PostgreSQL persistence, remaining module services, and rollback remain unverified or incomplete. |
 
 ## Validation performed on 2026-12-06
 
@@ -39,10 +39,12 @@ dependencies:
 |---|---|
 | `npm run lint` | Passed (`tsc --noEmit`). |
 | `npx --yes tsx --test src/server/m5/toolLayer.test.ts src/server/m6/knowledgeBase.test.ts src/server/m11/verdictEngine.test.ts src/server/m12/criticGuardrails.test.ts src/server/m13/agenticOps.test.ts` | Passed: 13 tests, 0 failures. |
-| `npx --yes tsx --test src/server/m4/scouts.test.ts src/server/m5/toolLayer.test.ts` | Passed: 4 tests, 0 failures. |
+| `npx --yes tsx --test src/server/m11/verdictEngine.test.ts src/server/m11/verdictServiceClient.test.ts` | Passed: 6 tests, 0 failures; remote service response matches the local deterministic engine and rejects missing auth. |
+| `npx --yes tsx --test src/server/m5/toolLayer.test.ts src/server/m4/scouts.test.ts src/server/m11/verdictServiceClient.test.ts` | Passed: 6 tests, 0 failures. |
 | `python3 -m unittest discover -s jobs/finetune -p 'test_*.py' -v` | Passed: 3 dataset-builder tests. |
 | `npm run build` | Passed; Vite production bundle completed without warnings. |
-| Kubernetes gateway rollout and `scripts/smoke_test.sh` | Passed: one gateway replica ready; health and readiness returned HTTP 200. |
+| Docker Compose gateway-to-Redis scout test | Passed: two live Hacker News scout calls produced one shared-cache hit. |
+| Kubernetes gateway/verdict/Redis rollout | Passed: one replica of each ready; gateway health/readiness returned HTTP 200 and a repeated live scout recorded an M5 cache hit. |
 
 The live Stack Overflow API scout returned eight cards from the deployed
 gateway. After installing Calico v3.33.1 and recreating the gateway and
@@ -51,6 +53,13 @@ non-gateway pod resolved DNS but its external HTTPS request timed out under the
 default-deny policy. Calico reports all components available. These checks do
 not establish model quality, full service topology, rollback behavior, or a
 full browser journey; unrelated pre-existing pods were not restarted.
+
+The M11 verdict service is deployed as
+`localhost:5000/scopeverdict-verdict:20261206-m11-svc`; the gateway uses
+`localhost:5000/scopeverdict-gateway:20261206-redis` and the internal service
+token. Redis runs as an ephemeral Kubernetes cache. A Discover run through
+the Kubernetes gateway completed with three survivors, exercising the
+gateway-to-verdict HTTP call. PostgreSQL remains unconnected.
 
 ## Source-of-truth documents
 
