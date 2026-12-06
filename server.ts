@@ -728,7 +728,11 @@ async function startServer(): Promise<void> {
   app.post('/api/scouts/run', requireAuth, async (req, res) => {
     const body = (req.body || {}) as { source?: ScoutSource; query?: string };
     const source: ScoutSource =
-      body.source === 'github' || body.source === 'ycombinator' ? body.source : 'hackernews';
+      body.source === 'github' ||
+      body.source === 'stackoverflow' ||
+      body.source === 'ycombinator'
+        ? body.source
+        : 'hackernews';
     const scoutRes = await runScout(source, String(body.query || 'devtools'));
     const ingestRes = ingestCards(scoutRes.cards, `manual-scout-${source}`);
     res.json({ ...scoutRes, ingested: ingestRes });

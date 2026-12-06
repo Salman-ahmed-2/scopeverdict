@@ -16,8 +16,8 @@ production-grade.
 3. **Default scores are computed suggestions.** M9 derives feature scores with
    hard-coded heuristics. M10 can use `SCORER_URL` or Gemini, but no model
    weights ship with the application. The checked-in FastAPI scorer returns a
-   fixed score, and the checked-in fine-tune data builder generates synthetic
-   formula-based examples.
+   fixed score. The fine-tuning dataset builder requires supplied labels but
+   cannot verify their provenance or reviewer attestations.
 4. **Evaluation summaries are not all recomputed.** The retrieval test computes
    Recall@5 from local fixtures. The AgenticOps harness reports fixed retrieval
    summary fields and reads the fine-tuning comparison from JSON. Benchmark
@@ -31,8 +31,9 @@ production-grade.
 6. **Single-process run state.** Active run state and SSE event buffers are
    memory-only. Restart or multiple gateway replicas can lose/miss runs.
 7. **SQLite is the only connected database.** `DATABASE_URL` is not used to
-   configure a Postgres adapter. A PostgreSQL StatefulSet is present in
-   manifests but is not connected to the application.
+   configure a Postgres adapter. PostgreSQL resources from the earlier
+   deployment experiment may remain in an existing cluster, but are no longer
+   part of the active manifests and are not connected to the application.
 8. **Cache is process-local.** `REDIS_URL` is unused by application code;
    cache contents and rate counters reset on restart.
 9. **Session secret must be stable.** If `SESSION_SECRET` is omitted, a random
@@ -52,27 +53,30 @@ production-grade.
 12. **Injection filtering is regex-based.** It catches a small set of patterns
     and strips raw HTML tags; it cannot guarantee safe treatment of arbitrary
     prompt or document content.
-13. **Scouts are limited.** Live fetch implementations exist for Hacker News
-    and GitHub. YC uses the offline snapshot path; Product Hunt/Reddit
-    credentials are placeholders.
+13. **Scouts are limited.** Live fetch implementations exist for Hacker News,
+    GitHub, and the public Stack Exchange API (Stack Overflow). YC uses the
+    offline snapshot path; Product Hunt/Reddit credentials are placeholders.
 14. **No production privacy/legal review.** User-submitted text and profile
     details are stored locally; data governance, deletion workflows, and
     jurisdiction-specific compliance are not addressed.
 
 ## Build and deployment
 
-15. **Dependency resolution is sensitive to peer ranges.** A committed lockfile
-    is present, while CI and container installs use `--legacy-peer-deps`.
-    Revisit the Vite/esbuild ranges and remove the compatibility flag when the
-    dependency graph is fully aligned.
+15. **Dependency resolution needs the legacy peer-resolution flag.** A
+    committed lockfile is present, and CI uses `npm ci --legacy-peer-deps` for
+    reproducible installs. Revisit the Vite/esbuild ranges and remove the
+    compatibility flag when the dependency graph is fully aligned.
 16. **Container/service split is incomplete.** Module Dockerfiles invoke
     library files that do not expose the HTTP interfaces expected of services.
     Gateway code does not call the separately declared services.
 17. **Compose Redis is unused.** The Redis container is started but no Redis
     client is configured in the app.
-18. **Kubernetes is unverified.** Image placeholders, DB/cache wiring, secrets,
-    service endpoints, ingress/TLS, storage, and CNI policy enforcement require
-    environment-specific work and live verification.
+18. **Kubernetes is only verified for the single gateway.** Its local
+    Docker Desktop gateway rollout and health endpoints were checked, and
+    Calico policy enforcement was verified for gateway HTTPS and a denied
+    non-gateway HTTPS request. Per-module services, Postgres/Redis wiring,
+    secrets, ingress/TLS, rollback, and migration of unrelated pre-existing
+    pods remain incomplete or unverified.
 19. **CI coverage is structural.** Image builds, YAML parsing, and unit tests
     do not constitute a cluster integration, penetration, load, or browser
     end-to-end test.

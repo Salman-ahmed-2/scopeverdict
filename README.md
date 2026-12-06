@@ -36,7 +36,17 @@ prototype behavior as production-ready.
 ### Install, test, and launch
 
 ```bash
-npm install --legacy-peer-deps
+make run
+```
+
+`make run` checks for Node.js 22 or newer, installs locked dependencies if
+they are missing, then starts the development server. Open
+<http://localhost:3000>. Press `Ctrl+C` to stop it.
+
+For manual setup and checks:
+
+```bash
+npm ci --legacy-peer-deps
 npm run lint
 npm test
 npm run build
@@ -75,6 +85,7 @@ operations is in the [documentation index](docs/README.md).
 
 | Command | What it does |
 |---|---|
+| `make run` | Checks the Node.js version, installs dependencies if missing, and starts the app. |
 | `npm run dev` | Starts `server.ts` with `tsx`; Express serves the API and Vite's development middleware serves the SPA. |
 | `npm start` | Starts the same TypeScript server with `NODE_ENV=production`; build the SPA first. |
 | `npm run lint` | Runs `tsc --noEmit` using `tsconfig.json`. |

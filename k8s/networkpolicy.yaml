@@ -23,12 +23,12 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-tool-layer-internet-egress
+  name: allow-gateway-https-egress
   namespace: idea-validator
 spec:
   podSelector:
     matchLabels:
-      app: tool-layer
+      app: gateway
   policyTypes:
     - Egress
   egress:

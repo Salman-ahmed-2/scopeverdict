@@ -5,6 +5,7 @@ const ALLOWED_DOMAINS = new Set([
   'hn.algolia.com',
   'hacker-news.firebaseio.com',
   'api.github.com',
+  'api.stackexchange.com',
   'www.ycombinator.com',
   'api.producthunt.com',
   'oauth.reddit.com',
