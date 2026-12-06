@@ -4,9 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
-import { getDb } from './src/server/db/database';
-import { appCache, verdictCacheKey } from './src/server/cache/cache';
-import { connectSharedCache } from './src/server/cache/sharedCache';
+import { getDb, initializeDatabase } from './src/server/db/database';
+import { verdictCacheKey } from './src/server/cache/cache';
+import {
+  checkSharedRateLimit,
+  connectSharedCache,
+  invalidateSharedCachePrefix,
+  setSharedCache,
+} from './src/server/cache/sharedCache';
 import {
   getOrCreateDemoSession,
   loginUser,
@@ -49,6 +54,7 @@ import {
   resolveRunApproval,
   startDiscoverRun,
   startValidateRun,
+  startWorkflowWorker,
   subscribeToRun,
 } from './src/server/m3/orchestrator';
 import {
@@ -62,8 +68,19 @@ import {
 
 const PORT = Number(process.env.PORT || 3000);
 
+function asyncRoute<T extends express.Request>(
+  handler: (
+    req: T,
+    res: express.Response,
+    next: express.NextFunction
+  ) => Promise<void>
+): express.RequestHandler {
+  return (req, res, next) => {
+    void handler(req as T, res, next).catch(next);
+  };
+}
+
 // Rate limiter for M1 API Gateway
-const requestCounts = new Map<string, number[]>();
 function gatewayRateLimit(
   req: express.Request,
   res: express.Response,
@@ -73,28 +90,27 @@ function gatewayRateLimit(
     next();
     return;
   }
-  const key = req.ip || 'local';
-  const now = Date.now();
-  const recent = (requestCounts.get(key) || []).filter((t) => now - t < 60_000);
-  if (recent.length > 1000) {
-    res.status(429).json({ error: 'Rate limit exceeded. Please wait a moment.' });
-    return;
-  }
-  recent.push(now);
-  requestCounts.set(key, recent);
-  next();
+  void checkSharedRateLimit(`gateway:${req.ip || 'local'}`, 1001, 60_000)
+    .then((allowed) => {
+      if (!allowed) {
+        res.status(429).json({ error: 'Rate limit exceeded. Please wait a moment.' });
+        return;
+      }
+      next();
+    })
+    .catch(next);
 }
 
-function seedDemoBaselineIdeas(): void {
-  const { user } = getOrCreateDemoSession();
-  const existing = listUserIdeas(user.id);
+async function seedDemoBaselineIdeas(): Promise<void> {
+  const { user } = await getOrCreateDemoSession();
+  const existing = await listUserIdeas(user.id);
   if (existing.length > 0) return;
 
-  const profile = getProfile(user.id);
+  const profile = await getProfile(user.id);
   const rules = loadVerdictRulesConfig();
 
   // Sample 1: Worked Portfolio borderline idea matching Project.md §5.4
-  const ev1 = searchKnowledgeBase({ query: 'postgres query profiler slow sql explain', limit: 4 }).items;
+  const ev1 = (await searchKnowledgeBase({ query: 'postgres query profiler slow sql explain', limit: 4 })).items;
   const c0 = ev1[0]?.evidence_id || 'card_anc_02_0#c0';
   const c1 = ev1[1]?.evidence_id || 'card_anc_02_1#c0';
   const sampleScores1: DimensionScore[] = [
@@ -173,7 +189,7 @@ function seedDemoBaselineIdeas(): void {
     exact_clone_product: null,
     config: rules,
   });
-  saveNewIdeaVersion(
+  await saveNewIdeaVersion(
     user.id,
     'own',
     {
@@ -193,7 +209,7 @@ function seedDemoBaselineIdeas(): void {
     verdict1,
     undefined
   );
-  upsertTraceIndex({
+  await upsertTraceIndex({
     run_id: runId1,
     user_id: user.id,
     workflow: 'validate',
@@ -201,7 +217,7 @@ function seedDemoBaselineIdeas(): void {
     latency_ms: 420,
     status: 'completed',
   });
-  appendTraceRecord({
+  await appendTraceRecord({
     run_id: runId1,
     step_id: 1,
     parent_step: null,
@@ -298,7 +314,7 @@ function seedDemoBaselineIdeas(): void {
     exact_clone_product: null,
     config: rules,
   });
-  saveNewIdeaVersion(
+  await saveNewIdeaVersion(
     user.id,
     'own',
     {
@@ -317,7 +333,7 @@ function seedDemoBaselineIdeas(): void {
     },
     verdict2
   );
-  upsertTraceIndex({
+  await upsertTraceIndex({
     run_id: runId2,
     user_id: user.id,
     workflow: 'validate',
@@ -329,9 +345,10 @@ function seedDemoBaselineIdeas(): void {
 
 async function startServer(): Promise<void> {
   await connectSharedCache();
-  getDb();
-  ensureSeedKnowledgeBase();
-  seedDemoBaselineIdeas();
+  await initializeDatabase();
+  await ensureSeedKnowledgeBase();
+  await seedDemoBaselineIdeas();
+  startWorkflowWorker();
 
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -342,77 +359,78 @@ async function startServer(): Promise<void> {
     res.json({ status: 'ok', service: 'scopeverdict-gateway', ts: new Date().toISOString() });
   });
 
-  app.get('/api/ready', (_req, res) => {
+  app.get('/api/ready', asyncRoute(async (_req, res) => {
     try {
-      const stats = getKnowledgeBaseStats();
+      await getDb().healthCheck();
+      const stats = await getKnowledgeBaseStats();
       res.json({ ready: true, cards: stats.totalCards, chunks: stats.totalChunks });
     } catch (err) {
       res.status(503).json({ ready: false, error: err instanceof Error ? err.message : 'DB error' });
     }
-  });
+  }));
 
-  app.get('/api/metrics', (_req, res) => {
-    res.json(getAgenticMetrics());
-  });
+  app.get('/api/metrics', asyncRoute(async (_req, res) => {
+    res.json(await getAgenticMetrics());
+  }));
 
   // Auth routes (M1 -> M2)
-  app.post('/api/auth/register', (req, res) => {
+  app.post('/api/auth/register', asyncRoute(async (req, res) => {
     const { email, password, name } = (req.body || {}) as {
       email?: string;
       password?: string;
       name?: string;
     };
-    const result = registerUser(String(email || ''), String(password || ''), name);
+    const result = await registerUser(String(email || ''), String(password || ''), name);
     if (!result.ok) {
       res.status(result.status).json({ error: result.error });
       return;
     }
-    const profile = getProfile(result.user.id);
+    const profile = await getProfile(result.user.id);
     res.status(201).json({ token: result.token, user: result.user, profile });
-  });
+  }));
 
-  app.post('/api/auth/login', (req, res) => {
+  app.post('/api/auth/login', asyncRoute(async (req, res) => {
     const { email, password } = (req.body || {}) as { email?: string; password?: string };
-    const result = loginUser(String(email || ''), String(password || ''));
+    const result = await loginUser(String(email || ''), String(password || ''));
     if (!result.ok) {
       res.status(result.status).json({ error: result.error });
       return;
     }
-    const profile = getProfile(result.user.id);
+    const profile = await getProfile(result.user.id);
     res.json({ token: result.token, user: result.user, profile });
-  });
+  }));
 
-  app.post('/api/auth/demo', (_req, res) => {
-    const session = getOrCreateDemoSession();
-    const profile = getProfile(session.user.id);
+  app.post('/api/auth/demo', asyncRoute(async (_req, res) => {
+    const session = await getOrCreateDemoSession();
+    const profile = await getProfile(session.user.id);
     res.json({ token: session.token, user: session.user, profile });
-  });
+  }));
 
   // Profile routes (M2)
-  app.get('/api/profile', requireAuth, (req: AuthenticatedRequest, res) => {
-    const profile = getProfile(req.user!.id);
+  app.get('/api/profile', requireAuth, asyncRoute(async (req: AuthenticatedRequest, res) => {
+    const profile = await getProfile(req.user!.id);
     res.json({ user: req.user, profile });
-  });
+  }));
 
-  app.put('/api/profile', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.put('/api/profile', requireAuth, asyncRoute(async (req: AuthenticatedRequest, res) => {
     const check = validateStudentProfile(req.body);
     if (!check.ok) {
       res.status(400).json({ error: check.error });
       return;
     }
-    const updated = updateProfile(req.user!.id, check.value);
-    appCache.invalidatePrefix('verdict:');
+    const updated = await updateProfile(req.user!.id, check.value);
+    await invalidateSharedCachePrefix('verdict:');
     res.json({ profile: updated });
-  });
+  }));
 
   // Workflows (M3 Orchestrator)
-  app.post('/api/discover', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/discover', requireAuth, asyncRoute(async (req: AuthenticatedRequest, res) => {
     const nicheWish = String((req.body as { nicheWish?: string })?.nicheWish || 'devtools');
     const run = await startDiscoverRun(req.user!.id, nicheWish);
     res.status(202).json({ runId: run.runId, status: run.status });
-  });
+  }));
 
-  app.post('/api/validate', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/validate', requireAuth, asyncRoute(async (req: AuthenticatedRequest, res) => {
     const check = validateIdeaInput(req.body);
     if (!check.ok) {
       res.status(400).json({ error: check.error });
@@ -421,10 +439,10 @@ async function startServer(): Promise<void> {
     const skipClarify = Boolean((req.body as { skipClarify?: boolean })?.skipClarify);
     const run = await startValidateRun(req.user!.id, check.value, { skipClarify });
     res.status(202).json({ runId: run.runId, status: run.status });
-  });
+  }));
 
-  app.get('/api/runs/:id', requireAuth, (req: AuthenticatedRequest, res) => {
-    const run = getRun(String(req.params.id));
+  app.get('/api/runs/:id', requireAuth, asyncRoute(async (req: AuthenticatedRequest, res) => {
+    const run = await getRun(String(req.params.id));
     if (!run || run.userId !== req.user!.id) {
       res.status(404).json({ error: 'Run not found.' });
       return;
@@ -442,19 +460,19 @@ async function startServer(): Promise<void> {
       validateResult: run.validateResult || null,
       error: run.error || null,
     });
-  });
+  }));
 
-  app.get('/api/runs/:id/events', requireAuth, (req: AuthenticatedRequest, res) => {
-    const run = getRun(String(req.params.id));
+  app.get('/api/runs/:id/events', requireAuth, asyncRoute(async (req: AuthenticatedRequest, res) => {
+    const run = await getRun(String(req.params.id));
     if (!run || run.userId !== req.user!.id) {
       res.status(404).json({ error: 'Run not found.' });
       return;
     }
-    subscribeToRun(run.runId, res);
-  });
+    await subscribeToRun(run.runId, res);
+  }));
 
-  app.post('/api/runs/:id/answer', requireAuth, (req: AuthenticatedRequest, res) => {
-    const run = getRun(String(req.params.id));
+  app.post('/api/runs/:id/answer', requireAuth, asyncRoute(async (req: AuthenticatedRequest, res) => {
+    const run = await getRun(String(req.params.id));
     if (!run || run.userId !== req.user!.id) {
       res.status(404).json({ error: 'Run not found.' });
       return;
@@ -464,16 +482,16 @@ async function startServer(): Promise<void> {
       res.status(400).json({ error: 'Answer cannot be empty.' });
       return;
     }
-    const ok = answerRunQuestion(run.runId, answer);
+    const ok = await answerRunQuestion(run.runId, answer);
     if (!ok) {
       res.status(409).json({ error: 'Run is not awaiting a clarifying question.' });
       return;
     }
     res.json({ ok: true, status: run.status });
-  });
+  }));
 
-  app.post('/api/runs/:id/approve', requireAuth, (req: AuthenticatedRequest, res) => {
-    const run = getRun(String(req.params.id));
+  app.post('/api/runs/:id/approve', requireAuth, asyncRoute(async (req: AuthenticatedRequest, res) => {
+    const run = await getRun(String(req.params.id));
     if (!run || run.userId !== req.user!.id) {
       res.status(404).json({ error: 'Run not found.' });
       return;
@@ -483,31 +501,31 @@ async function startServer(): Promise<void> {
       res.status(400).json({ error: 'decision must be "approve" or "decline".' });
       return;
     }
-    const ok = resolveRunApproval(run.runId, decision);
+    const ok = await resolveRunApproval(run.runId, decision);
     if (!ok) {
       res.status(409).json({ error: 'Run is not awaiting approval.' });
       return;
     }
     res.json({ ok: true, status: run.status });
-  });
+  }));
 
   // Ideas, Versions, Challenge, What-If & Compare
-  app.get('/api/ideas', requireAuth, (req: AuthenticatedRequest, res) => {
-    const ideas = listUserIdeas(req.user!.id);
+  app.get('/api/ideas', requireAuth, asyncRoute(async (req: AuthenticatedRequest, res) => {
+    const ideas = await listUserIdeas(req.user!.id);
     res.json({ ideas });
-  });
+  }));
 
-  app.get('/api/ideas/:id/versions', requireAuth, (req: AuthenticatedRequest, res) => {
-    const data = getIdeaWithVersions(req.user!.id, String(req.params.id));
+  app.get('/api/ideas/:id/versions', requireAuth, asyncRoute(async (req: AuthenticatedRequest, res) => {
+    const data = await getIdeaWithVersions(req.user!.id, String(req.params.id));
     if (!data) {
       res.status(404).json({ error: 'Idea not found.' });
       return;
     }
     res.json(data);
-  });
+  }));
 
-  app.post('/api/ideas/:id/challenge', requireAuth, async (req: AuthenticatedRequest, res) => {
-    const data = getIdeaWithVersions(req.user!.id, String(req.params.id));
+  app.post('/api/ideas/:id/challenge', requireAuth, asyncRoute(async (req: AuthenticatedRequest, res) => {
+    const data = await getIdeaWithVersions(req.user!.id, String(req.params.id));
     if (!data || data.versions.length === 0) {
       res.status(404).json({ error: 'Idea not found.' });
       return;
@@ -530,14 +548,14 @@ async function startServer(): Promise<void> {
         ? body.evidenceIds
         : evidenceItems.slice(0, 1).map((e) => e.evidence_id);
 
-    const check = evaluateSkepticChallenge(
+    const check = await evaluateSkepticChallenge(
       dimension,
       objectionText,
       citedIds,
       evidenceItems
     );
 
-    const profile = getProfile(req.user!.id);
+    const profile = await getProfile(req.user!.id);
     const rules = loadVerdictRulesConfig();
     const updatedScores = applyChallengePenalty(
       latest.verdict.scores,
@@ -568,7 +586,7 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const saved = saveNewIdeaVersion(
+    const saved = await saveNewIdeaVersion(
       req.user!.id,
       data.idea.source === 'generated' ? 'generated' : 'own',
       latest.idea_data,
@@ -576,7 +594,7 @@ async function startServer(): Promise<void> {
       data.idea.id
     );
 
-    upsertTraceIndex({
+    await upsertTraceIndex({
       run_id: runId,
       user_id: req.user!.id,
       workflow: 'challenge',
@@ -590,10 +608,10 @@ async function startServer(): Promise<void> {
       version: saved.version,
       verdict: saved.verdict,
     });
-  });
+  }));
 
-  app.post('/api/ideas/:id/whatif', requireAuth, async (req: AuthenticatedRequest, res) => {
-    const data = getIdeaWithVersions(req.user!.id, String(req.params.id));
+  app.post('/api/ideas/:id/whatif', requireAuth, asyncRoute(async (req: AuthenticatedRequest, res) => {
+    const data = await getIdeaWithVersions(req.user!.id, String(req.params.id));
     if (!data || data.versions.length === 0) {
       res.status(404).json({ error: 'Idea not found.' });
       return;
@@ -605,7 +623,7 @@ async function startServer(): Promise<void> {
       changeLabel?: string;
     };
 
-    const profile = getProfile(req.user!.id);
+    const profile = await getProfile(req.user!.id);
     const rules = loadVerdictRulesConfig();
     const runId = `run_wif_${crypto.randomUUID().slice(0, 6)}`;
 
@@ -667,7 +685,7 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const saved = saveNewIdeaVersion(
+    const saved = await saveNewIdeaVersion(
       req.user!.id,
       data.idea.source === 'generated' ? 'generated' : 'own',
       {
@@ -679,12 +697,13 @@ async function startServer(): Promise<void> {
       data.idea.id
     );
 
-    appCache.set(
+    await setSharedCache(
       verdictCacheKey(data.idea.id, saved.version, profile.profile_hash, rules.versions.rubrics),
-      saved.verdict
+      saved.verdict,
+      15 * 60 * 1000
     );
 
-    upsertTraceIndex({
+    await upsertTraceIndex({
       run_id: runId,
       user_id: req.user!.id,
       workflow: 'whatif',
@@ -702,48 +721,48 @@ async function startServer(): Promise<void> {
         estimatedHours: nextEstimatedHours,
       },
     });
-  });
+  }));
 
-  app.get('/api/compare', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.get('/api/compare', requireAuth, asyncRoute(async (req: AuthenticatedRequest, res) => {
     const idsParam = String(req.query.ids || '');
     const ids = idsParam
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
       .slice(0, 4);
-    const all = listUserIdeas(req.user!.id);
+    const all = await listUserIdeas(req.user!.id);
     const compared =
       ids.length > 0 ? all.filter((item) => ids.includes(item.idea_id)) : all.slice(0, 2);
     res.json({ compared });
-  });
+  }));
 
   // Knowledge Base, Niches & Scouts (M4, M5, M6, M7)
-  app.post('/api/kb/search', requireAuth, (req, res) => {
+  app.post('/api/kb/search', requireAuth, asyncRoute(async (req, res) => {
     const body = (req.body || {}) as {
       query?: string;
       source?: string;
       niche?: string;
       limit?: number;
     };
-    const result = searchKnowledgeBase({
+    const result = await searchKnowledgeBase({
       query: String(body.query || ''),
       source: body.source,
       niche: body.niche,
       limit: body.limit ?? 12,
     });
     res.json(result);
-  });
+  }));
 
-  app.get('/api/kb/stats', requireAuth, (_req, res) => {
-    res.json(getKnowledgeBaseStats());
-  });
+  app.get('/api/kb/stats', requireAuth, asyncRoute(async (_req, res) => {
+    res.json(await getKnowledgeBaseStats());
+  }));
 
-  app.get('/api/kb/niches', requireAuth, (req, res) => {
+  app.get('/api/kb/niches', requireAuth, asyncRoute(async (req, res) => {
     const niche = typeof req.query.niche === 'string' ? req.query.niche : undefined;
-    res.json({ niches: analyzeNiches(niche) });
-  });
+    res.json({ niches: await analyzeNiches(niche) });
+  }));
 
-  app.post('/api/scouts/run', requireAuth, async (req, res) => {
+  app.post('/api/scouts/run', requireAuth, asyncRoute(async (req, res) => {
     const body = (req.body || {}) as { source?: ScoutSource; query?: string };
     const source: ScoutSource =
       body.source === 'github' ||
@@ -752,37 +771,42 @@ async function startServer(): Promise<void> {
         ? body.source
         : 'hackernews';
     const scoutRes = await runScout(source, String(body.query || 'devtools'));
-    const ingestRes = ingestCards(scoutRes.cards, `manual-scout-${source}`);
+    const ingestRes = await ingestCards(scoutRes.cards, `manual-scout-${source}`);
     res.json({ ...scoutRes, ingested: ingestRes });
-  });
+  }));
 
   // AgenticOps & Documentation routes (M13)
-  app.get('/api/ops/overview', requireAuth, (_req, res) => {
-    const metrics = getAgenticMetrics();
-    const drift = getDriftReport();
+  app.get('/api/ops/overview', requireAuth, asyncRoute(async (_req, res) => {
+    const metrics = await getAgenticMetrics();
+    const drift = await getDriftReport();
     const evaluation = runEvaluationHarness();
     res.json({ metrics, drift, evaluation });
-  });
+  }));
 
-  app.get('/api/ops/traces/:runId', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.get('/api/ops/traces/:runId', requireAuth, asyncRoute(async (req: AuthenticatedRequest, res) => {
     const runId = String(req.params.runId);
-    if (!traceBelongsToUser(runId, req.user!.id)) {
+    if (!(await traceBelongsToUser(runId, req.user!.id))) {
       res.status(404).json({ error: 'Trace not found.' });
       return;
     }
-    const steps = readRunTrace(runId);
+    const run = await getRun(runId);
+    const steps = run?.userId === req.user!.id ? run.steps : await readRunTrace(runId);
     res.json({ runId: req.params.runId, steps });
-  });
+  }));
 
-  app.post('/api/ops/replay/:runId', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/ops/replay/:runId', requireAuth, asyncRoute(async (req: AuthenticatedRequest, res) => {
     const runId = String(req.params.runId);
-    if (!traceBelongsToUser(runId, req.user!.id)) {
+    if (!(await traceBelongsToUser(runId, req.user!.id))) {
       res.status(404).json({ error: 'Trace not found.' });
       return;
     }
-    const result = replayRunFromTrace(runId);
+    const run = await getRun(runId);
+    const result = await replayRunFromTrace(
+      runId,
+      run?.userId === req.user!.id ? run.steps : undefined
+    );
     res.json(result);
-  });
+  }));
 
   app.post('/api/ops/evaluate', requireAuth, (_req, res) => {
     res.json(runEvaluationHarness());

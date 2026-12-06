@@ -95,7 +95,7 @@ export function LiveRunStream({ runId, runState, onRefreshRun }: LiveRunStreamPr
           <span className="text-xs font-mono text-slate-500 tabular-nums">{runId}</span>
         </div>
         <div className="flex items-center gap-4 text-xs font-mono tabular-nums text-slate-600">
-          {connected && runState?.status === 'running' && (
+          {connected && (runState?.status === 'running' || runState?.status === 'queued') && (
             <span className="inline-flex items-center gap-1.5 text-blue-700">
               <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse" />
               Streaming
@@ -109,7 +109,9 @@ export function LiveRunStream({ runId, runState, onRefreshRun }: LiveRunStreamPr
       </div>
 
       {displayed.length === 0 ? (
-        <div className="p-4 text-sm text-slate-500">Initializing agent pipeline...</div>
+        <div className="p-4 text-sm text-slate-500">
+          {runState?.status === 'queued' ? 'Waiting for an available workflow worker...' : 'Initializing agent pipeline...'}
+        </div>
       ) : (
         <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
           {displayed.map((step) => (

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { getDb } from '../db/database';
-import { appCache } from '../cache/cache';
+import { getSharedCache, invalidateSharedCachePrefix, setSharedCache } from '../cache/sharedCache';
 import type { EvidenceItem } from '../schemas/contracts';
 
 const VECTOR_DIM = 64;
@@ -92,32 +92,32 @@ interface IndexedChunk {
 
 let memoryIndex: IndexedChunk[] | null = null;
 
-export function invalidateKbIndex(): void {
+export async function invalidateKbIndex(): Promise<void> {
   memoryIndex = null;
-  appCache.invalidatePrefix('retrieval:');
+  await invalidateSharedCachePrefix('retrieval:');
 }
 
-function getIndex(): IndexedChunk[] {
+async function getIndex(): Promise<IndexedChunk[]> {
   if (memoryIndex) return memoryIndex;
   const db = getDb();
-  const rows = db
-    .prepare(
+  const rows = (
+    await db.query<{
+      chunk_id: string;
+      card_id: string;
+      content: string;
+      embedding_json: string;
+      date: string;
+      card_name: string;
+      niche: string;
+      source: string;
+      url: string;
+    }>(
       `SELECT c.chunk_id, c.card_id, c.content, c.embedding_json, c.date,
               cards.name AS card_name, cards.niche, cards.source, cards.url
        FROM chunks c
        JOIN cards ON cards.id = c.card_id`
     )
-    .all() as Array<{
-    chunk_id: string;
-    card_id: string;
-    content: string;
-    embedding_json: string;
-    date: string;
-    card_name: string;
-    niche: string;
-    source: string;
-    url: string;
-  }>;
+  ).rows;
 
   memoryIndex = rows.map((r) => ({
     chunk_id: r.chunk_id,
@@ -142,22 +142,22 @@ export interface SearchFilters {
   limit?: number;
 }
 
-export function searchKnowledgeBase(filters: SearchFilters): {
+export async function searchKnowledgeBase(filters: SearchFilters): Promise<{
   items: EvidenceItem[];
   cached: boolean;
   totalScanned: number;
-} {
+}> {
   const limit = Math.min(30, Math.max(1, filters.limit ?? 8));
   const cacheKey = `retrieval:${crypto
     .createHash('md5')
     .update(JSON.stringify({ ...filters, limit }))
     .digest('hex')}`;
-  const cached = appCache.get<{ items: EvidenceItem[]; totalScanned: number }>(cacheKey);
+  const cached = await getSharedCache<{ items: EvidenceItem[]; totalScanned: number }>(cacheKey);
   if (cached) {
     return { ...cached, cached: true };
   }
 
-  const index = getIndex();
+  const index = await getIndex();
   const qTokens = tokenize(filters.query);
   const qVec = embedText(filters.query);
   const qLower = filters.query.toLowerCase();
@@ -248,39 +248,41 @@ export function searchKnowledgeBase(filters: SearchFilters): {
     if (picked.length >= limit) break;
   }
 
-  appCache.set(cacheKey, { items: picked, totalScanned: filtered.length }, 10 * 60 * 1000);
+  await setSharedCache(cacheKey, { items: picked, totalScanned: filtered.length }, 10 * 60 * 1000);
   return { items: picked, cached: false, totalScanned: filtered.length };
 }
 
-export function getKnowledgeBaseStats(): {
+export async function getKnowledgeBaseStats(): Promise<{
   totalCards: number;
   totalChunks: number;
   bySource: Array<{ source: string; count: number }>;
   byNiche: Array<{ niche: string; count: number }>;
   latestIngestion: { run_id: string; source: string; added: number; dropped: number; created_at: string } | null;
   freshness: { recent90d: number; older: number };
-} {
+}> {
   const db = getDb();
-  const cardCount = (db.prepare('SELECT COUNT(*) AS cnt FROM cards').get() as { cnt: number }).cnt;
-  const chunkCount = (db.prepare('SELECT COUNT(*) AS cnt FROM chunks').get() as { cnt: number }).cnt;
-  const bySource = db
-    .prepare('SELECT source, COUNT(*) AS count FROM cards GROUP BY source ORDER BY count DESC')
-    .all() as Array<{ source: string; count: number }>;
-  const byNiche = db
-    .prepare('SELECT niche, COUNT(*) AS count FROM cards GROUP BY niche ORDER BY count DESC')
-    .all() as Array<{ niche: string; count: number }>;
-  const latestIngestion = db
-    .prepare(
+  const cardCount = (await db.query<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM cards')).rows[0].cnt;
+  const chunkCount = (await db.query<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM chunks')).rows[0].cnt;
+  const bySource = (await db.query<{ source: string; count: number }>(
+    'SELECT source, COUNT(*) AS count FROM cards GROUP BY source ORDER BY count DESC'
+  )).rows;
+  const byNiche = (await db.query<{ niche: string; count: number }>(
+    'SELECT niche, COUNT(*) AS count FROM cards GROUP BY niche ORDER BY count DESC'
+  )).rows;
+  const latestIngestion = (
+    await db.query<{
+      run_id: string;
+      source: string;
+      added: number;
+      dropped: number;
+      created_at: string;
+    }>(
       'SELECT run_id, source, added, dropped, created_at FROM ingestion_runs ORDER BY created_at DESC LIMIT 1'
     )
-    .get() as
-    | { run_id: string; source: string; added: number; dropped: number; created_at: string }
-    | undefined;
-  const recent90d = (
-    db.prepare("SELECT COUNT(*) AS cnt FROM cards WHERE published_at >= '2026-08-01'").get() as {
-      cnt: number;
-    }
-  ).cnt;
+  ).rows[0];
+  const recent90d = (await db.query<{ cnt: number }>(
+    "SELECT COUNT(*) AS cnt FROM cards WHERE published_at >= '2026-08-01'"
+  )).rows[0].cnt;
 
   return {
     totalCards: cardCount,
@@ -292,7 +294,7 @@ export function getKnowledgeBaseStats(): {
   };
 }
 
-export function verifyEvidenceIdExists(evidenceId: string): boolean {
-  const index = getIndex();
+export async function verifyEvidenceIdExists(evidenceId: string): Promise<boolean> {
+  const index = await getIndex();
   return index.some((c) => c.chunk_id === evidenceId || c.card_id === evidenceId);
 }

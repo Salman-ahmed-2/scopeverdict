@@ -1,13 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { getDb } from '../db/database';
 import {
   appendTraceRecord,
+  readRunTrace,
   replayRunFromTrace,
   runEvaluationHarness,
   traceBelongsToUser,
   upsertTraceIndex,
 } from './agenticOps';
+import type { TraceRecord } from '../schemas/contracts';
 
 test('M13 Evaluation harness achieves high agreement with zero False-GOs on expert NO-GO ideas', () => {
   const evalOut = runEvaluationHarness();
@@ -17,9 +20,9 @@ test('M13 Evaluation harness achieves high agreement with zero False-GOs on expe
   assert.equal(evalOut.retrievalBenchmark.queriesEvaluated, 20);
 });
 
-test('M13 Trace JSONL append and deterministic replay work offline', () => {
-  const runId = 'run_unit_replay_01';
-  appendTraceRecord({
+test('M13 trace records persist in SQL and support deterministic offline replay', async () => {
+  const runId = `run_unit_replay_${crypto.randomUUID()}`;
+  const record: TraceRecord = {
     run_id: runId,
     step_id: 1,
     parent_step: null,
@@ -37,17 +40,21 @@ test('M13 Trace JSONL append and deterministic replay work offline', () => {
     cache_hit: false,
     error: null,
     ts: new Date().toISOString(),
-  });
+  };
+  await appendTraceRecord(record);
 
-  const replay = replayRunFromTrace(runId);
+  const persisted = await readRunTrace(runId);
+  assert.deepEqual(persisted, [record]);
+  const replay = await replayRunFromTrace(runId);
   assert.equal(replay.ok, true);
   assert.ok(replay.replayed_steps >= 1);
   assert.equal(replay.deterministic_verdict_verified, true);
+  await getDb().query('DELETE FROM trace_records WHERE run_id = ?', [runId]);
 });
 
-test('M13 trace ownership rejects other users', () => {
+test('M13 trace ownership rejects other users', async () => {
   const runId = 'run_unit_owner_check';
-  upsertTraceIndex({
+  await upsertTraceIndex({
     run_id: runId,
     user_id: 'u_owner',
     workflow: 'validate',
@@ -56,9 +63,9 @@ test('M13 trace ownership rejects other users', () => {
     status: 'completed',
   });
 
-  assert.equal(traceBelongsToUser(runId, 'u_owner'), true);
-  assert.equal(traceBelongsToUser(runId, 'u_other'), false);
-  assert.equal(traceBelongsToUser('../outside', 'u_owner'), false);
+  assert.equal(await traceBelongsToUser(runId, 'u_owner'), true);
+  assert.equal(await traceBelongsToUser(runId, 'u_other'), false);
+  assert.equal(await traceBelongsToUser('../outside', 'u_owner'), false);
 
-  getDb().prepare('DELETE FROM traces_index WHERE run_id = ?').run(runId);
+  await getDb().query('DELETE FROM traces_index WHERE run_id = ?', [runId]);
 });

@@ -6,7 +6,8 @@ Validate takes a user's project description and profile, optionally pauses for
 clarification or deep-search approval, retrieves local evidence, obtains six
 dimension scores, computes a deterministic verdict, saves a new idea/version,
 and streams progress. The orchestration and run state are held in the web
-server process; this is not a durable job queue.
+server process in SQLite development. With PostgreSQL, run state and queued
+work are durable and shared by gateway/orchestrator workers.
 
 The primary implementation is `startValidateRun()` and
 `continueValidateRun()` in `src/server/m3/orchestrator.ts`; HTTP routes live in
@@ -28,8 +29,9 @@ with `validateIdeaInput()`:
   clarification check.
 
 The route returns HTTP `202` with `{ runId, status }`. Title, summary, and
-problem are screened before the run continues. The run is stored in the
-in-memory run Map and immediately starts its asynchronous processing.
+problem are screened before the run continues. The run snapshot is stored in
+the selected SQL database before processing starts. PostgreSQL enqueues a
+worker job in the same transaction; SQLite executes asynchronously in-process.
 
 ## Lifecycle and gates
 
@@ -116,7 +118,7 @@ The exact precedence and sensitivity analysis are documented in
 
 ## Run status, response, and events
 
-Possible run statuses are `running`, `awaiting_question`, `awaiting_approval`,
+Possible run statuses are `queued`, `running`, `awaiting_question`, `awaiting_approval`,
 `completed`, and `failed` (the type also reserves `declined`, but this path
 does not currently set it). `GET /api/runs/:id` returns run metadata, steps,
 pending question/approval, result fields, and error. The endpoint and SSE
@@ -130,9 +132,12 @@ SSE event names are:
 - `complete`: `validateResult` with idea ID, version, verdict, and evidence.
 - `error`: failure message.
 
-The event stream first replays buffered events for that in-memory run. On
-restart, the active run is gone even though trace files or summary rows may
-remain.
+The event stream first replays buffered events from the SQL snapshot. With
+PostgreSQL, live SSE connections poll persisted events, and answers/approvals
+enqueue continuation jobs transactionally. A worker whose lease expires causes
+the run to fail without automatic replay, avoiding duplicate side effects.
+SQLite's paused runs can be restored, but an interrupted in-process run is
+marked failed on its next read.
 
 ## Related version actions
 

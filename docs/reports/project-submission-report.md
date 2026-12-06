@@ -17,12 +17,13 @@ scoring, deterministic verdicts, saved versions, challenges, What-If
 adjustments, and operational traces. Compared with the target architecture in
 the project specification, deployment decomposition is partial: the gateway
 serves the React/Vite frontend and most API/workflow modules, while M11 verdict
-computation is now an authenticated HTTP service in Compose/Kubernetes.
-Persistence remains SQLite with process-local run state, Redis-backed M5
-response caching, and file-based traces. M1–M14 are responsibility labels,
-not all deployed microservices.
-Redis backs only the M5 external-response cache in the containerized path;
-PostgreSQL is not connected to persistence.
+computation is an authenticated HTTP service in Compose/Kubernetes. The
+application can select PostgreSQL for persistence and uses a PostgreSQL-backed
+M3 work queue with leased workers; SQLite development remains local and
+in-process. Redis supports shared cache paths and gateway/M5 rate limits.
+Trace records now use SQL persistence, though remaining local caches mean the
+whole application is not yet a stateless horizontally scaled service. M1–M14
+are responsibility labels, not all deployed microservices.
 
 Implemented end-to-end paths include profile and demo access, Discover and
 Validate workflows, knowledge-base search, six-dimension scoring, verdict
@@ -36,9 +37,9 @@ Gemini/scorer integrations are not required for the local path.
 Browser: React/Vite workspace
         │ JSON API + SSE
         ▼
-Single Express process (M1)
-  ├── M2 auth, profiles, SQLite ideas/versions
-  ├── M3 in-process Discover/Validate orchestration
+Express gateway (M1)
+  ├── M2 auth, profiles, SQL ideas/versions
+  ├── M3 PostgreSQL-queued Discover/Validate workers
   │     ├── M4 scouts ── M5 controlled fetch ── Hacker News / GitHub / Stack Overflow
   │     ├── M6 local knowledge base ◄── M7 stored niche summaries
   │     └── M8 deterministic idea drafts and debate logs
@@ -57,7 +58,7 @@ M14: Docker/Compose, CI, Jenkins, and Kubernetes assets (integration partial)
 | M6–M8 | SQLite card/chunk retrieval, stored niche summaries, and template-based candidate drafting/debate. |
 | M9–M10 | Six local heuristic dimension scores by default; optional external scorer or Gemini path. No trained weights are loaded by the shipped app. |
 | M10t | Experimental QLoRA scripts and benchmark JSON; not part of default application startup. |
-| M11–M13 | Deterministic verdict rules, narrow critic checks, JSONL trace/replay and evaluation views. |
+| M11–M13 | Deterministic verdict rules, narrow critic checks, SQL trace/replay and evaluation views. |
 | M14 | Deployment assets and CI definitions; service connectivity and live cluster deployment are not verified. |
 
 ## 3. Verdict design, tuning, and worked example
@@ -186,7 +187,7 @@ reproduction.
 
 ## 6. AgenticOps results
 
-M13 stores local traces as JSONL and SQLite indexes and exposes run summaries,
+M13 stores trace records and indexes in SQL and exposes run summaries,
 offline replay, verdict distributions, and drift indicators. The harness
 computed 100% agreement (12/12) and zero false-GOs for the four labelled NO-GO
 examples under both baseline and tuned rules. Its retrieval summary fields and
@@ -207,13 +208,13 @@ non-service Deployments/HPA/Ingress, and runs the gateway smoke test. Its
 invalid nightly evaluation path has been disabled; no nightly cluster
 evaluation is claimed.
 
-The active Kubernetes manifests include one gateway, one authenticated M11
-verdict Deployment/ClusterIP Service, and one Redis Deployment/ClusterIP
-Service. Gateway data/trace use PVCs; Redis is an ephemeral cache. The gateway
-still uses SQLite and in-process run state/most cache keys. The former 2--6
-replica HPA and non-service module Deployments were removed.
-PostgreSQL is not connected; the previously created `postgres-0` pod remains
-outside the active app manifest, and its volume was left untouched.
+The last verified Kubernetes rollout recorded here had one gateway, one
+authenticated M11 verdict Deployment/ClusterIP Service, and one Redis
+Deployment/ClusterIP Service. The checked-in manifests have since expanded to
+include PostgreSQL and the module workloads, and the application now supports
+PostgreSQL-backed M3 workers. That updated topology and database path have not
+yet been rolled out or live-verified; the prior cluster state should not be
+treated as evidence for them. The former 2--6 replica HPA is not active.
 
 On the local cluster, `deploy/gateway` successfully rolled out **1/1** using
 `localhost:5000/scopeverdict-gateway:20261206-final`. `/api/health` and

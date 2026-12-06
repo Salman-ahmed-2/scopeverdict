@@ -246,33 +246,34 @@ const MONTHS = [
   '2026-11',
 ];
 
-export function ingestCards(cards: IdeaCard[], sourceLabel: string): { added: number; dropped: number } {
+export async function ingestCards(
+  cards: IdeaCard[],
+  sourceLabel: string
+): Promise<{ added: number; dropped: number }> {
   const db = getDb();
-  const checkUrl = db.prepare('SELECT id FROM cards WHERE url = ?');
-  const checkId = db.prepare('SELECT id FROM cards WHERE id = ?');
-  const insertCard = db.prepare(
-    `INSERT INTO cards (id, name, one_liner, problem, customer, niche, stage, funding_usd, source, url, published_at, fetched_at, text)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  );
-  const insertSource = db.prepare(
-    'INSERT INTO card_sources (id, card_id, platform, url, fetched_at) VALUES (?, ?, ?, ?, ?)'
-  );
-  const insertChunk = db.prepare(
-    'INSERT INTO chunks (chunk_id, card_id, content, embedding_json, date) VALUES (?, ?, ?, ?, ?)'
-  );
 
   let added = 0;
   let dropped = 0;
 
-  db.exec('BEGIN');
-  try {
+  await db.transaction(async () => {
+    const existing = (await db.query<{ id: string; url: string }>(
+      'SELECT id, url FROM cards'
+    )).rows;
+    const ids = new Set(existing.map((card) => card.id));
+    const urls = new Set(existing.map((card) => card.url));
+    const cardRows: unknown[][] = [];
+    const sourceRows: unknown[][] = [];
+    const chunkRows: unknown[][] = [];
+
     for (const card of cards) {
-      if (checkId.get(card.id) || checkUrl.get(card.url)) {
+      if (ids.has(card.id) || urls.has(card.url)) {
         dropped += 1;
         continue;
       }
+      ids.add(card.id);
+      urls.add(card.url);
       const niche = card.niche_tags[0] || 'devtools';
-      insertCard.run(
+      cardRows.push([
         card.id,
         card.name,
         card.summary,
@@ -285,45 +286,67 @@ export function ingestCards(cards: IdeaCard[], sourceLabel: string): { added: nu
         card.url,
         card.published_at,
         card.fetched_at,
-        card.text
-      );
-      insertSource.run(
+        card.text,
+      ]);
+      sourceRows.push([
         `cs_${crypto.randomUUID().slice(0, 8)}`,
         card.id,
         card.source,
         card.url,
-        card.fetched_at
-      );
+        card.fetched_at,
+      ]);
 
       // Preserve card_id on every chunk (Guide §12)
       const chunk0Text = `${card.name} — ${card.summary}. Problem: ${card.problem}`;
-      insertChunk.run(
+      chunkRows.push([
         `${card.id}#c0`,
         card.id,
         chunk0Text,
         JSON.stringify(embedText(chunk0Text)),
-        card.published_at
-      );
+        card.published_at,
+      ]);
       added += 1;
     }
 
-    db.prepare(
-      'INSERT INTO ingestion_runs (run_id, source, added, dropped, created_at) VALUES (?, ?, ?, ?, ?)'
-    ).run(`ing_${crypto.randomUUID().slice(0, 8)}`, sourceLabel, added, dropped, new Date().toISOString());
+    const insertMany = async (table: string, columns: string[], rows: unknown[][]) => {
+      const batchSize = 200;
+      for (let offset = 0; offset < rows.length; offset += batchSize) {
+        const batch = rows.slice(offset, offset + batchSize);
+        const placeholders = batch
+          .map((row, rowIndex) =>
+            `(${row.map((_, columnIndex) => `?`).join(', ')})`
+          )
+          .join(', ');
+        const params = batch.flat();
+        await db.query(
+          `INSERT INTO ${table} (${columns.join(', ')}) VALUES ${placeholders}`,
+          params
+        );
+      }
+    };
 
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+    await insertMany(
+      'cards',
+      ['id', 'name', 'one_liner', 'problem', 'customer', 'niche', 'stage', 'funding_usd', 'source', 'url', 'published_at', 'fetched_at', 'text'],
+      cardRows
+    );
+    await insertMany('card_sources', ['id', 'card_id', 'platform', 'url', 'fetched_at'], sourceRows);
+    await insertMany('chunks', ['chunk_id', 'card_id', 'content', 'embedding_json', 'date'], chunkRows);
+    await db.query(
+      'INSERT INTO ingestion_runs (run_id, source, added, dropped, created_at) VALUES (?, ?, ?, ?, ?)',
+      [`ing_${crypto.randomUUID().slice(0, 8)}`, sourceLabel, added, dropped, new Date().toISOString()]
+    );
+  });
 
-  invalidateKbIndex();
+  await invalidateKbIndex();
   return { added, dropped };
 }
 
-export function ensureSeedKnowledgeBase(): { seeded: boolean; totalCards: number } {
+export async function ensureSeedKnowledgeBase(): Promise<{ seeded: boolean; totalCards: number }> {
   const db = getDb();
-  const existing = (db.prepare('SELECT COUNT(*) AS cnt FROM cards').get() as { cnt: number }).cnt;
+  const existing = (await db.query<{ cnt: number }>(
+    'SELECT COUNT(*) AS cnt FROM cards'
+  )).rows[0].cnt;
   if (existing >= 1500) {
     return { seeded: false, totalCards: existing };
   }
@@ -392,26 +415,20 @@ export function ensureSeedKnowledgeBase(): { seeded: boolean; totalCards: number
     }
   }
 
-  ingestCards(cards, 'seed-snapshot-v1');
+  await ingestCards(cards, 'seed-snapshot-v1');
 
   // Populate niche stats & clusters (M7)
-  db.exec('BEGIN');
-  try {
-    const nicheGroups = db
-      .prepare('SELECT niche, COUNT(*) AS cnt FROM cards GROUP BY niche')
-      .all() as Array<{ niche: string; cnt: number }>;
-
-    const insertNiche = db.prepare(
-      'INSERT OR REPLACE INTO niches (id, name, size, trend_slope, trend_label, gaps_json) VALUES (?, ?, ?, ?, ?, ?)'
-    );
-    const insertStat = db.prepare(
-      'INSERT OR REPLACE INTO niche_stats (id, niche_id, month, launches, mentions) VALUES (?, ?, ?, ?, ?)'
-    );
-
+  await db.transaction(async () => {
+    const nicheGroups = (await db.query<{ niche: string; cnt: number }>(
+      'SELECT niche, COUNT(*) AS cnt FROM cards GROUP BY niche'
+    )).rows;
+    const nicheRows: unknown[][] = [];
+    const statRows: unknown[][] = [];
     for (const g of nicheGroups) {
-      const nicheCards = db
-        .prepare('SELECT id, name, one_liner FROM cards WHERE niche = ? LIMIT 4')
-        .all(g.niche) as Array<{ id: string; name: string; one_liner: string }>;
+      const nicheCards = (await db.query<{ id: string; name: string; one_liner: string }>(
+        'SELECT id, name, one_liner FROM cards WHERE niche = ? LIMIT 4',
+        [g.niche]
+      )).rows;
 
       const slopeMap: Record<string, { slope: number; label: string }> = {
         'ai-infra': { slope: 0.42, label: 'rising' },
@@ -433,22 +450,34 @@ export function ensureSeedKnowledgeBase(): { seeded: boolean; totalCards: number
         gap: `${c.one_liner} (referenced by ${c.name})`,
       }));
 
-      insertNiche.run(g.niche, g.niche, g.cnt, meta.slope, meta.label, JSON.stringify(gaps));
+      nicheRows.push([g.niche, g.niche, g.cnt, meta.slope, meta.label, JSON.stringify(gaps)]);
 
       MONTHS.slice(-6).forEach((m, idx) => {
         const base = Math.max(4, Math.round(g.cnt / 12));
         const delta = Math.round(base * meta.slope * idx);
         const launches = Math.max(2, base + delta);
         const mentions = launches * 4 + idx * 3;
-        insertStat.run(`ns_${g.niche}_${m}`, g.niche, m, launches, mentions);
+        statRows.push([`ns_${g.niche}_${m}`, g.niche, m, launches, mentions]);
       });
     }
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+    for (const [table, columns, rows] of [
+      ['niches', ['id', 'name', 'size', 'trend_slope', 'trend_label', 'gaps_json'], nicheRows],
+      ['niche_stats', ['id', 'niche_id', 'month', 'launches', 'mentions'], statRows],
+    ] as const) {
+      for (const row of rows) {
+        const placeholders = row.map(() => '?').join(', ');
+        const updates = columns.slice(1).map((column) => `${column} = excluded.${column}`).join(', ');
+        await db.query(
+          `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${placeholders})
+           ON CONFLICT(id) DO UPDATE SET ${updates}`,
+          [...row]
+        );
+      }
+    }
+  });
 
-  const finalCount = (db.prepare('SELECT COUNT(*) AS cnt FROM cards').get() as { cnt: number }).cnt;
+  const finalCount = (await db.query<{ cnt: number }>(
+    'SELECT COUNT(*) AS cnt FROM cards'
+  )).rows[0].cnt;
   return { seeded: true, totalCards: finalCount };
 }

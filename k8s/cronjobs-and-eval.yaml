@@ -13,7 +13,13 @@ spec:
           containers:
             - name: scouts
               image: registry/scopeverdict-tools:sha-placeholder
-              args: ["--source", "hackernews", "--ingest"]
+              command:
+                - "./node_modules/.bin/tsx"
+                - "-e"
+                - "import { runScout } from './src/server/m4/scouts'; (async () => { const res = await runScout('hackernews', 'developer tools'); console.log(JSON.stringify({ source: res.source, count: res.cards.length, status: res.status })); })().catch((err) => { console.error(err); process.exit(1); });"
+              env:
+                - name: REDIS_URL
+                  value: "redis://redis:6379"
 ---
 apiVersion: batch/v1
 kind: Job
@@ -27,4 +33,9 @@ spec:
       containers:
         - name: eval
           image: registry/scopeverdict-agentops:sha-placeholder
-          command: ["npx", "tsx", "--test", "src/server/m13/agenticOps.test.ts"]
+          command: ["./node_modules/.bin/tsx", "--test", "src/server/m13/agenticOps.test.ts"]
+          env:
+            - name: SCOPEVERDICT_DB_PATH
+              value: ":memory:"
+            - name: SCOPEVERDICT_TRACES_DIR
+              value: "/tmp/scopeverdict-test-traces"

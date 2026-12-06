@@ -1,9 +1,5 @@
 # Team Contribution Table
 
-This template is intentionally unfilled. Do not infer individual ownership,
-hours, or authorship from module names, commit history, or this table. The
-project team should add verified names and contributions before submission.
-
 | Contribution area | Member 1 | Member 2 | Evidence / notes |
 |---|---|---|---|
 | Name and roll number | Salman (`i243004`) | Eman (`i243082`) | Equal 50% / 50% split. |

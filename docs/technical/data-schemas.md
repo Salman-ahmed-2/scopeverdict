@@ -171,9 +171,10 @@ stability estimate.
 }
 ```
 
-Trace records are appended as JSON Lines under `traces/`; they include text
-inputs and outputs, so trace files should be treated as potentially sensitive
-application data.
+Trace records are persisted as JSON payloads in the SQL `trace_records` table;
+they include text inputs and outputs, so trace rows should be treated as
+potentially sensitive application data. Older JSONL trace files are supported
+as a local-only read fallback.
 
 ## Idea request validation
 

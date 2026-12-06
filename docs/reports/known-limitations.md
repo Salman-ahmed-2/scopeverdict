@@ -28,29 +28,47 @@ production-grade.
 
 ## Runtime and persistence
 
-6. **Single-process run state.** Active run state and SSE event buffers are
-   memory-only. Restart or multiple gateway replicas can lose/miss runs.
-7. **SQLite is the only connected database.** `DATABASE_URL` is not used to
-   configure a Postgres adapter. PostgreSQL resources from the earlier
-   deployment experiment may remain in an existing cluster, but are no longer
-   part of the active manifests and are not connected to the application.
-8. **Most cache state is process-local.** `REDIS_URL` enables shared M5
-   outbound-response caching, but other cache keys and rate counters remain
-   process-local and reset on restart.
-9. **Session secret must be stable.** If `SESSION_SECRET` is omitted, a random
-   in-memory key is generated at startup and existing tokens become invalid
-   after a restart.
-10. **Trace files contain inputs and outputs.** JSONL traces can contain user
-    text and must be treated as potentially sensitive data. No retention,
-    redaction, or access-control policy for local files is implemented.
+6. **Workflow jobs use a PostgreSQL-backed queue, but execution is not
+   replayable.** Workers claim jobs with row locks and renew leases; SSE
+   subscribers poll persisted event snapshots. An expired job is failed rather
+   than retried because workflow side effects are not guaranteed idempotent.
+   Trace steps and run snapshots are stored in SQL, but full multi-replica
+   deployment behavior still needs live verification. SQLite development
+   remains single-process.
+7. **PostgreSQL production rollout is not verified.** A PostgreSQL 16
+   integration test is configured in CI against a disposable database and
+   exercises migrations, parameterized CRUD, foreign keys, transaction
+   rollback, concurrent queue claims, expired-lease failure, and trace
+   persistence. The integration test also passed locally against a disposable
+   PostgreSQL 16 instance. Existing SQLite data is not automatically copied
+   into PostgreSQL, and production rollout, backup, and restore behavior still
+   need verification.
+8. **Runtime coordination is partly process-local.** With `REDIS_URL`, current
+   shared cache paths and gateway/M5 sliding-window rate limits use Redis.
+   Without Redis they use in-process memory. Some other caches remain local to
+   each process; these prevent treating the whole application as horizontally
+   scalable. New trace steps are stored in SQL; older JSONL files are supported
+   only as local read fallbacks.
+9. **Development session keys are ephemeral.** Local development may omit
+   `SESSION_SECRET`, in which case a random key is generated and existing
+   tokens become invalid after a restart. Production startup rejects a missing
+   or shorter-than-32-byte secret.
+10. **Run snapshots and trace records contain inputs and outputs.** SQL run
+    snapshots and `trace_records` can contain user text and retrieved evidence
+    and must be treated as potentially sensitive data. No retention, redaction,
+    or access-control policy for legacy local trace files is implemented.
 
 ## Safety and external integrations
 
-11. **M5 is not a complete SSRF defense.** DNS is not pinned, response-size
-    controls are incomplete, alternate IP encodings may evade local parsing,
-    and `robots.txt` is not implemented. Redirect targets are revalidated
-    through the allow-list and private-host checks. Use an egress proxy/firewall
-    and network-level controls for production.
+11. **M5 is not a complete SSRF defense.** Allow-listed DNS results are now
+    checked and IPv4-pinned per request; response bodies are capped at 1 MiB,
+    and redirects are revalidated before fetching. IPv6 requests are rejected.
+    `robots.txt` rules are enforced before network requests and before cached
+    responses are served, but the in-process parser supports core Allow/Disallow
+    behavior only, caches for one hour, and fails closed on retrieval errors
+    and statuses other than 2xx/404/410. The address classification needs
+    ongoing review against IANA special-purpose allocations, and application
+    checks do not replace an egress proxy/firewall or network-level controls.
 12. **Injection filtering is regex-based.** It catches a small set of patterns
     and strips raw HTML tags; it cannot guarantee safe treatment of arbitrary
     prompt or document content.
@@ -67,20 +85,18 @@ production-grade.
     committed lockfile is present, and CI uses `npm ci --legacy-peer-deps` for
     reproducible installs. Revisit the Vite/esbuild ranges and remove the
     compatibility flag when the dependency graph is fully aligned.
-16. **Gateway decomposition is partial.** M3, M5, M6, M11, and M13 now have
-    internal HTTP entry points, but the gateway still invokes M3, M5, M6, and
-    M13 in-process. M3 run state is process-local, so its independent API is
-    not a replacement for the gateway workflow.
-17. **Redis has a narrow role.** Compose and Kubernetes Redis support M5
-    outbound-response caching only; most cache keys and rate counters remain
-    local.
-18. **The expanded Kubernetes topology needs rollout verification.** The
-    manifests define seven application workloads, but the live cluster last
-    verified only gateway, M11 verdict, and Redis. New images, service-to-
-    service calls, rollback across all workloads, PostgreSQL persistence,
-    ingress/TLS, and migration of unrelated pre-existing pods remain
-    incomplete or unverified.
-19. **CI coverage is structural.** Image builds, YAML parsing, and unit tests
+16. **Gateway decomposition is partial.** M4 fetches can be routed through the
+    authenticated M5 HTTP service when `TOOLS_SERVICE_URL` is configured, and
+    M11 has a configured service client. M3, M6, and M13 remain in-process in
+    the gateway workflow. M3 uses a shared PostgreSQL job queue when configured,
+    but the independent API is not a replacement for the gateway workflow.
+17. **The expanded Kubernetes topology needs rollout verification.** The
+    manifests define seven application workloads, PostgreSQL, and Redis, but
+    the live cluster last verified only gateway, M11 verdict, and Redis. New
+    images, service-to-service calls, PostgreSQL persistence, rollback across
+    all workloads, ingress/TLS, and migration of unrelated pre-existing pods
+    remain incomplete or unverified.
+18. **CI coverage is structural.** Image builds, YAML parsing, and unit tests
     do not constitute a cluster integration, penetration, load, or browser
     end-to-end test.
 
@@ -90,7 +106,7 @@ production-grade.
   retain reliable provenance/freshness metadata.
 - Validate score quality with independently labelled data, reproduce
   benchmark results, and document uncertainty to users.
-- Implement durable jobs, shared persistence/cache, robust auth/session
+- Implement resumable durable jobs, robust auth/session
   controls, transaction boundaries, backups, and data retention.
 - Harden external fetching (redirect and DNS handling, response limits,
   egress proxy, provider-specific compliance) and test with adversarial input.

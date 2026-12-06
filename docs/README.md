@@ -41,8 +41,8 @@ examples rather than a running production system.
   authentication, request shapes, and run events.
 - [Data Schemas](technical/data-schemas.md) — TypeScript contracts and sample
   payloads.
-- [Database Design](technical/database-design.md) — SQLite tables, ownership,
-  versioning, traces, and migration limitations.
+- [Database Design](technical/database-design.md) — PostgreSQL/SQLite schema,
+  ownership, versioning, cache, traces, and migration limitations.
 
 ## Scoring and decisions
 
@@ -52,7 +52,7 @@ examples rather than a running production system.
 - [ADR-001: Deterministic Verdict Engine](decisions/ADR-001.md)
 - [ADR-002: Local Hybrid Retrieval](decisions/ADR-002.md)
 - [ADR-003: Controlled External Fetching](decisions/ADR-003.md)
-- [ADR-004: SQLite Persistence](decisions/ADR-004.md)
+- [ADR-004: SQLite Locally, PostgreSQL for Deployments](decisions/ADR-004.md)
 
 ## Reports and working agreements
 
