@@ -38,43 +38,42 @@ production-grade.
 9. **Session secret must be stable.** If `SESSION_SECRET` is omitted, a random
    in-memory key is generated at startup and existing tokens become invalid
    after a restart.
-10. **Idea version writes are not fully transactional.** The code inserts
-    related version/verdict/score rows without wrapping the entire operation in
-    a transaction.
-11. **Trace files contain inputs and outputs.** JSONL traces can contain user
+10. **Trace files contain inputs and outputs.** JSONL traces can contain user
     text and must be treated as potentially sensitive data. No retention,
     redaction, or access-control policy for local files is implemented.
 
 ## Safety and external integrations
 
-12. **M5 is not a complete SSRF defense.** Redirect targets are not revalidated,
-    DNS is not pinned, IPv6/alternate IP forms are not comprehensively blocked,
-    and `robots.txt` is not implemented. Use an egress proxy/firewall and
-    network-level controls for production.
-13. **Injection filtering is regex-based.** It catches a small set of patterns
+11. **M5 is not a complete SSRF defense.** DNS is not pinned, response-size
+    controls are incomplete, alternate IP encodings may evade local parsing,
+    and `robots.txt` is not implemented. Redirect targets are revalidated
+    through the allow-list and private-host checks. Use an egress proxy/firewall
+    and network-level controls for production.
+12. **Injection filtering is regex-based.** It catches a small set of patterns
     and strips raw HTML tags; it cannot guarantee safe treatment of arbitrary
     prompt or document content.
-14. **Scouts are limited.** Live fetch implementations exist for Hacker News
+13. **Scouts are limited.** Live fetch implementations exist for Hacker News
     and GitHub. YC uses the offline snapshot path; Product Hunt/Reddit
     credentials are placeholders.
-15. **No production privacy/legal review.** User-submitted text and profile
+14. **No production privacy/legal review.** User-submitted text and profile
     details are stored locally; data governance, deletion workflows, and
     jurisdiction-specific compliance are not addressed.
 
 ## Build and deployment
 
-16. **No committed package lock.** The GitHub workflow invokes `npm ci`, which
-    requires a lockfile; none is tracked in the current repository. Local
-    installation may also encounter a Vite/esbuild peer dependency conflict.
-17. **Container/service split is incomplete.** Module Dockerfiles invoke
+15. **Dependency resolution is sensitive to peer ranges.** A committed lockfile
+    is present, while CI and container installs use `--legacy-peer-deps`.
+    Revisit the Vite/esbuild ranges and remove the compatibility flag when the
+    dependency graph is fully aligned.
+16. **Container/service split is incomplete.** Module Dockerfiles invoke
     library files that do not expose the HTTP interfaces expected of services.
     Gateway code does not call the separately declared services.
-18. **Compose Redis is unused.** The Redis container is started but no Redis
+17. **Compose Redis is unused.** The Redis container is started but no Redis
     client is configured in the app.
-19. **Kubernetes is unverified.** Image placeholders, DB/cache wiring, secrets,
+18. **Kubernetes is unverified.** Image placeholders, DB/cache wiring, secrets,
     service endpoints, ingress/TLS, storage, and CNI policy enforcement require
     environment-specific work and live verification.
-20. **CI coverage is structural.** Image builds, YAML parsing, and unit tests
+19. **CI coverage is structural.** Image builds, YAML parsing, and unit tests
     do not constitute a cluster integration, penetration, load, or browser
     end-to-end test.
 

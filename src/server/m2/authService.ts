@@ -169,6 +169,7 @@ export function loginUser(
 export function getOrCreateDemoSession(): { token: string; user: AuthUser } {
   const db = getDb();
   const demoEmail = 'student@nuces.edu.pk';
+  const demoName = 'Salman';
   let row = db
     .prepare('SELECT id, email, name FROM users WHERE email = ?')
     .get(demoEmail) as AuthUser | undefined;
@@ -179,9 +180,12 @@ export function getOrCreateDemoSession(): { token: string; user: AuthUser } {
     // Demo account signs in exclusively via the explicit demo session route (empty hash cannot match password login)
     db.prepare(
       'INSERT OR IGNORE INTO users (id, email, name, hash, created_at) VALUES (?, ?, ?, ?, ?)'
-    ).run(id, demoEmail, 'Ayesha Tariq', '', now);
+    ).run(id, demoEmail, demoName, '', now);
     createDefaultProfile(id);
-    row = { id, email: demoEmail, name: 'Ayesha Tariq' };
+    row = { id, email: demoEmail, name: demoName };
+  } else if (row.name !== demoName) {
+    db.prepare('UPDATE users SET name = ? WHERE id = ?').run(demoName, row.id);
+    row = { ...row, name: demoName };
   }
 
   return { token: signToken(row), user: row };

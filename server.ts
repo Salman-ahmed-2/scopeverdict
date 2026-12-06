@@ -37,6 +37,7 @@ import {
   getDriftReport,
   readRunTrace,
   replayRunFromTrace,
+  traceBelongsToUser,
   runEvaluationHarness,
   upsertTraceIndex,
 } from './src/server/m13/agenticOps';
@@ -741,13 +742,23 @@ async function startServer(): Promise<void> {
     res.json({ metrics, drift, evaluation });
   });
 
-  app.get('/api/ops/traces/:runId', requireAuth, (req, res) => {
-    const steps = readRunTrace(String(req.params.runId));
+  app.get('/api/ops/traces/:runId', requireAuth, (req: AuthenticatedRequest, res) => {
+    const runId = String(req.params.runId);
+    if (!traceBelongsToUser(runId, req.user!.id)) {
+      res.status(404).json({ error: 'Trace not found.' });
+      return;
+    }
+    const steps = readRunTrace(runId);
     res.json({ runId: req.params.runId, steps });
   });
 
-  app.post('/api/ops/replay/:runId', requireAuth, (req, res) => {
-    const result = replayRunFromTrace(String(req.params.runId));
+  app.post('/api/ops/replay/:runId', requireAuth, (req: AuthenticatedRequest, res) => {
+    const runId = String(req.params.runId);
+    if (!traceBelongsToUser(runId, req.user!.id)) {
+      res.status(404).json({ error: 'Trace not found.' });
+      return;
+    }
+    const result = replayRunFromTrace(runId);
     res.json(result);
   });
 
