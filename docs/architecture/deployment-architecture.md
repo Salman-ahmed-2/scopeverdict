@@ -4,11 +4,12 @@
 
 The local development topology is one Node.js gateway process serving the API
 and React frontend. Docker Compose runs that gateway, an authenticated M11
-verdict HTTP service, and Redis. Kubernetes manifests define seven application
+verdict HTTP service, PostgreSQL, and Redis. Kubernetes manifests define seven application
 workloads: gateway, M3 orchestrator, M5 tools, M6 knowledge base, M10 example
 scorer, M11 verdict, and M13 AgenticOps, plus Redis. The additional module
 images now expose HTTP APIs, but gateway routes still use most modules
-in-process. PostgreSQL-backed application persistence is not implemented.
+in-process. PostgreSQL-backed application persistence is implemented but has
+not yet been verified against a live PostgreSQL deployment.
 
 ## Local and container operation
 
@@ -22,24 +23,26 @@ TypeScript server in production mode and expects that build output.
 
 `docker-compose.yml` declares:
 
-- Redis 7 with an internal health check, used for M5 response caching.
+- PostgreSQL 16 with a persistent named volume and a health check.
+- Redis 7 with an internal health check, used for shared cache paths.
 - A `verdict` service built from `services/verdict/Dockerfile`, with health
   checks and a shared internal authentication token.
 - A `gateway` image built from `services/gateway/Dockerfile`, published on
   host port 3000 and configured to call the verdict service.
-- Named volumes for gateway data and trace files.
+- A named volume for PostgreSQL and a named volume for gateway trace files.
 
-The gateway process still uses SQLite and the local TTL cache for most
-application cache entries. M5 uses Redis for shared outbound-response cache
-entries when `REDIS_URL` is configured. No active service connects to
-PostgreSQL.
+The gateway receives `DATABASE_URL` and `REDIS_URL` from Compose and waits for
+both dependencies to be healthy. PostgreSQL stores application records; M5
+responses, M6 retrieval results, and verdict cache entries use Redis with TTLs.
+Other cache keys and active workflow state remain process-local.
 
 ### Module-specific image builds
 
 The M3, M5, M6, M11, and M13 Dockerfiles run their HTTP entry points and expose
 health/readiness routes. M3, M5, M6, and M13 operation routes require the
-internal bearer token. The M6 and M13 services use the shared SQLite data and
-trace volumes in Kubernetes. The gateway is not yet wired to these four APIs;
+internal bearer token. The M6 and M13 services use the configured PostgreSQL
+database in Kubernetes; M13 trace files still use persistent storage. The
+gateway is not yet wired to these four APIs;
 it continues to invoke their modules in-process. The M10 FastAPI scorer is an
 example that returns a fixed score and does not load trained weights.
 
@@ -50,12 +53,12 @@ resolve the image dependencies without bypassing peer checks.
 
 ## Kubernetes manifests
 
-The `idea-validator` manifests define the seven application Deployments and
-ClusterIP Services plus Redis. Gateway SQLite data and trace files use
-persistent volumes; M6 and M13 mount the same claims, so this topology is
-specific to the current single-node cluster and is not a multi-node database
-design. Redis is an ephemeral cache. The gateway and M11 verdict service have
-been rolled out previously; the additional module deployments require a new
+The `idea-validator` manifests define seven application Deployments, the
+PostgreSQL StatefulSet and service, and Redis. PostgreSQL data uses a persistent
+volume; Redis is an ephemeral cache. The PostgreSQL deployment expects the
+`scopeverdict-postgres` Secret with `database`, `username`, `password`, and
+`url` keys to be provisioned before applying the manifests. The gateway and
+M11 verdict service have been rolled out previously; the additional module deployments require a new
 image build and rollout before they can be described as running. The gateway
 remains at one replica because workflow state and most cache keys are
 process-local. M11 accepts requests only with the shared internal token.
@@ -65,12 +68,11 @@ upstream image. The HPA and `k8s/cronjobs-and-eval.yaml` are not active.
 
 Manifest review notes:
 
-- The application has no Postgres adapter or initialization wiring.
-  PostgreSQL is not part of the active application manifest or a usable
-  persistence backend for the shipped gateway. Previously created StatefulSets
-  and their PVCs are not automatically deleted, to avoid destroying data.
-- Redis holds the M5 response cache in the Kubernetes workload; the remaining
-  application cache keys are process-local.
+- The application selects PostgreSQL via `DATABASE_URL` and applies numbered
+  migrations at startup. Existing SQLite records are not automatically
+  migrated. A live PostgreSQL end-to-end rollout has not yet been verified.
+- Redis supports M5 response, M6 retrieval, and verdict cache entries; other
+  cache keys and active run state remain process-local.
 - The new M3, M5, M6, and M13 APIs are not yet called by gateway routes; M3 run
   state remains process-local and cannot be shared between gateway and
   orchestrator processes.
@@ -87,9 +89,8 @@ Manifest review notes:
 - This was a targeted migration, not a restart of every existing cluster
   workload. Unrelated pods and the disconnected PostgreSQL pod were left
   running and were not individually migrated or policy-tested.
-- The gateway expects configuration in `verdict-config`, but its manifest
-  environment settings and application configuration loader are not a complete
-  secret/configuration deployment solution.
+- Secrets such as `scopeverdict-postgres` and `verdict-config` must be
+  provisioned securely; the manifests do not create or populate them.
 
 Before deploying, validate the manifests against the target cluster, configure
 secrets and storage, wire database/cache dependencies, implement health-ready
@@ -109,8 +110,8 @@ the chosen CNI.
 
 This validates TypeScript/frontend behavior, test-selected functions, image
 buildability, image vulnerabilities at the configured severity, and YAML
-syntax. It does not deploy the manifests or prove service connectivity,
-Postgres/Redis support, live egress restrictions, or model quality.
+syntax. It does not deploy the manifests or prove live PostgreSQL/Redis
+connectivity, egress restrictions, or model quality.
 
 ## Jenkins pipeline
 
@@ -137,8 +138,8 @@ intended environment before relying on rollout or rollback behavior.
    persistent data volume.
 3. Verify `/api/health`, `/api/ready`, sign-in, a complete Validate run, and
    trace persistence across a gateway restart.
-4. Complete and test the PostgreSQL persistence adapter, broaden Redis cache
-   use where needed, and extract the remaining
+4. Verify PostgreSQL startup migrations and application flows with a disposable
+   server, broaden Redis cache use where needed, and extract the remaining
    service boundaries.
 5. Apply manifests to a disposable cluster with a known NetworkPolicy-capable
    CNI; test permitted HTTPS from the gateway and denied external egress from a

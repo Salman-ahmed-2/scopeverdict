@@ -60,9 +60,9 @@ export function createOrchestratorServiceApp(): express.Express {
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', service: 'scopeverdict-orchestrator' });
   });
-  app.get('/api/ready', (_req, res) => {
+  app.get('/api/ready', async (_req, res) => {
     try {
-      getDb().prepare('SELECT 1').get();
+      await getDb().healthCheck();
       res.json({ ready: true });
     } catch (error) {
       console.error('Orchestrator readiness check failed:', error);
@@ -149,7 +149,7 @@ export function createOrchestratorServiceApp(): express.Express {
     res.status(202).json({ accepted: true });
   });
 
-  app.post('/api/runs/:runId/approval', (req, res) => {
+  app.post('/api/runs/:runId/approval', async (req, res) => {
     const decision: unknown = req.body?.decision;
     if (decision !== 'approve' && decision !== 'decline') {
       res.status(400).json({ error: 'decision must be approve or decline.' });
@@ -159,7 +159,7 @@ export function createOrchestratorServiceApp(): express.Express {
       res.status(404).json({ error: 'Run not found.' });
       return;
     }
-    if (!resolveRunApproval(req.params.runId, decision)) {
+    if (!(await resolveRunApproval(req.params.runId, decision))) {
       res.status(409).json({ error: 'Run is not waiting for approval.' });
       return;
     }

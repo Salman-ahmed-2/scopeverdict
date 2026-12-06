@@ -47,3 +47,23 @@ export async function setSharedCache<T>(
   }
   await redisClient.set(key, JSON.stringify(value), { PX: ttlMs });
 }
+
+export async function invalidateSharedCachePrefix(prefix: string): Promise<void> {
+  if (!process.env.REDIS_URL) {
+    appCache.invalidatePrefix(prefix);
+    return;
+  }
+  if (!redisClient?.isReady) {
+    throw new Error('Redis cache is configured but not connected.');
+  }
+  const keys: string[] = [];
+  for await (const batch of redisClient.scanIterator({
+    MATCH: `${prefix}*`,
+    COUNT: 200,
+  })) {
+    keys.push(...batch);
+  }
+  for (const key of keys) {
+    await redisClient.del(key);
+  }
+}
