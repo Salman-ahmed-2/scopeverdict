@@ -191,16 +191,21 @@ latency/cost measurement was performed for this report.
 
 GitHub Actions defines Node 22 lint/type-check, build, focused deterministic
 tests, a 20-query retrieval gate, seven image builds with a CRITICAL-severity
-Trivy failure threshold, and Kubernetes YAML parsing. Jenkins describes image
-build/push, manifest application, a gateway rollout, smoke test, and an
-evaluation timer path with rollback on failure. These are workflow
-definitions—not evidence that a specific green or failing run occurred.
+Trivy failure threshold, and Kubernetes YAML parsing. Jenkins (`Jenkinsfile`)
+defines image build/push to the local registry, manifest application, image
+updates for `gateway`, `tool-layer`, `verdict-engine`, and `model-server` (via
+`K8S_REGISTRY`, defaulting to `host.docker.internal:5000` for Docker Desktop),
+a gateway rollout, smoke test, and an evaluation timer path with rollback on
+failure. These are workflow definitions—a green live cluster rollout still
+requires insecure-registry configuration in Docker Desktop and pushing the
+updated manifests.
 
-Kubernetes assets describe a gateway, module workloads, PostgreSQL, ingress,
-HPA, jobs, and NetworkPolicies. The shipped app still uses SQLite and
-process-local cache/run state; it does not connect to PostgreSQL/Redis or call
-the separate module containers. Image placeholders and environment-specific
-secrets, storage, ingress, and CNI behavior require actual cluster work.
+Kubernetes assets describe a gateway, module workloads, PostgreSQL (with
+`postgres-secret` for `POSTGRES_PASSWORD`), ingress, HPA, jobs, and
+NetworkPolicies. The shipped app still uses SQLite and process-local cache/run
+state; it does not connect to PostgreSQL/Redis or call the separate module
+containers. Live cluster rollout, storage, ingress, and CNI behavior require
+verification in the target cluster.
 
 M5's local per-host counter allows 30 requests per minute, applies a default
 six-second abort timeout, follows at most three manually validated redirects,
@@ -227,9 +232,9 @@ The [screenshot checklist](./screenshot-evidence-checklist.md) lists all 22
 requested evidence captures. GitHub protections/PRs, Actions/Jenkins runs,
 pods, rollout/rollback, and NetworkPolicy screenshots require genuine external
 platform evidence and are not fabricated here. The repository has four ADRs
-and an AI-usage log. The [contribution table](./contribution-table.md) remains
-unfilled until both members verify their names, work, git-history links, and
-signatures.
+and an AI-usage log. The [contribution table](./contribution-table.md) records
+the 50% / 50% split between Salman (`i243004`) and Eman (`i243082`), pending
+final member confirmation before submission.
 
 ### Validation for this report
 
