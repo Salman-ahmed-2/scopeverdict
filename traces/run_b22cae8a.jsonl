@@ -1,0 +1,1 @@
+{"run_id":"run_b22cae8a","step_id":1,"ts":"2026-12-06T15:25:08.882Z","parent_step":null,"agent":"critic_guardrails","kind":"decision","tool":"input_rail","input":"fake image detection","output":"Validated payload and screened for prompt injection","tokens_in":45,"tokens_out":15,"cost_usd":0,"latency_ms":6,"retries":0,"model":"guardrail-v1","cache_hit":false,"error":null}
