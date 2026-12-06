@@ -22,19 +22,19 @@ export interface ProposedIdeaDraft {
   dropReason?: string;
 }
 
-export function runIdeationDebate(
+export async function runIdeationDebate(
   profile: StudentProfile,
   nicheWish: string
-): {
+): Promise<{
   survivors: ProposedIdeaDraft[];
   droppedIdeas: ProposedIdeaDraft[];
   evidencePool: EvidenceItem[];
-} {
+}> {
   const cleanWish = nicheWish.trim() || profile.interests[0] || 'devtools';
-  const niches = analyzeNiches(cleanWish === 'all' ? undefined : cleanWish);
+  const niches = await analyzeNiches(cleanWish === 'all' ? undefined : cleanWish);
   const targetNiche = niches[0]?.name || profile.interests[0] || 'devtools';
 
-  const searchRes = searchKnowledgeBase({
+  const searchRes = await searchKnowledgeBase({
     query: `${cleanWish} ${profile.skills.slice(0, 3).join(' ')}`,
     niche: niches[0]?.name,
     limit: 10,
@@ -43,7 +43,7 @@ export function runIdeationDebate(
   const evidencePool =
     searchRes.items.length >= 3
       ? searchRes.items
-      : searchKnowledgeBase({ query: targetNiche, limit: 10 }).items;
+      : (await searchKnowledgeBase({ query: targetNiche, limit: 10 })).items;
 
   const availableHours =
     profile.hours_per_week * profile.weeks_available * profile.team_size;
@@ -136,7 +136,7 @@ export function runIdeationDebate(
       citations: skepticCitations,
     });
 
-    const criticCheck = verifyClaimAgainstEvidence(skepticMsg, skepticCitations, evidencePool);
+    const criticCheck = await verifyClaimAgainstEvidence(skepticMsg, skepticCitations, evidencePool);
     idea.debateLog.push({
       round: 2,
       agent: 'critic',

@@ -33,18 +33,19 @@ responses instead of silently falling back to local computation.
 ## Other internal service APIs
 
 These APIs are available on their listed ports for in-namespace callers. They
-are not browser-facing routes, and the gateway does not yet proxy its M3, M5,
-M6, or M13 operations through them. M3, M5, M6, and M13 operation routes
-require `Authorization: Bearer <SERVICE_AUTH_TOKEN>`. Their `/api/health` and
+are not browser-facing routes. The gateway and standalone orchestrator can call
+M5 through its service client when `TOOLS_SERVICE_URL` is configured; M3, M6,
+and M13 are not otherwise wired through their HTTP APIs. M3, M5, M6, and M13
+operation routes require `Authorization: Bearer <SERVICE_AUTH_TOKEN>`. Their `/api/health` and
 `/api/ready` probes do not require a token.
 
 | Service | Port | Method and path | Behavior |
 |---|---:|---|---|
-| M3 orchestrator | 8001 | `POST /api/runs/discover` | Starts a process-local run from `{ userId, nicheWish }`; returns 202 with the run state. |
+| M3 orchestrator | 8001 | `POST /api/runs/discover` | Creates a run from `{ userId, nicheWish }`; PostgreSQL enqueues it for a worker, while SQLite executes in-process. |
 | M3 orchestrator | 8001 | `POST /api/runs/validate` | Starts a run from `{ userId, context, skipClarify? }`, where context follows `ValidationIdeaContext`. |
-| M3 orchestrator | 8001 | `GET /api/runs/:runId`, `GET /api/runs/:runId/events` | Reads the run state or subscribes to its server-sent events. Run IDs exist only in this process. |
+| M3 orchestrator | 8001 | `GET /api/runs/:runId`, `GET /api/runs/:runId/events` | Loads persisted run state or replays events; PostgreSQL SSE connections poll persisted event snapshots. |
 | M3 orchestrator | 8001 | `POST /api/runs/:runId/question`, `POST /api/runs/:runId/approval` | Resumes a waiting run with an answer or `approve`/`decline` decision. |
-| M5 tools | 8002 | `POST /api/tools/fetch` | Accepts `{ url, timeoutMs? }`; applies the existing URL checks, rate limit, cache, timeout, redirect revalidation, and sanitizer. |
+| M5 tools | 8002 | `POST /api/tools/fetch` | Accepts `{ url, timeoutMs?, headers? }`; validates optional upstream header names/values, then applies URL checks, DNS pinning, robots rules, response bounds, rate limit, caches, timeout, redirect revalidation, and sanitization. Returns 422 when an external fetch is blocked or fails. |
 | M6 knowledge base | 8003 | `GET /api/knowledge/stats`, `POST /api/knowledge/search` | Reads SQLite KB statistics or searches with `{ query, source?, niche?, afterDate?, limit? }`. |
 | M10 scorer example | 8004 | `GET /health`, `GET /ready`, `POST /score` | Returns fixed example scores; this is not a trained model and relies on cluster network policy rather than service-token auth. |
 | M13 AgenticOps | 8007 | `GET /api/ops/metrics`, `GET /api/ops/drift`, `GET /api/ops/traces/:runId?userId=...` | Returns local prototype metrics, drift output, or an ownership-checked trace. |
@@ -53,8 +54,9 @@ M6 and M13 read the shared SQLite/trace volumes in Kubernetes. These APIs
 provide callable module boundaries, not distributed workflow durability or
 multi-node database support.
 
-The API rate counter is in-process and keyed by client IP. Health, readiness,
-and paths ending in `/events` bypass it. It is not a distributed limiter.
+The API rate limit is keyed by client IP. Health, readiness, and paths ending
+in `/events` bypass it. When `REDIS_URL` is configured it is an atomic shared
+sliding-window limit; without Redis it is local to the process.
 
 ## Health and metrics
 
@@ -99,8 +101,8 @@ update the application invalidates verdict cache keys.
 |---|---|---|
 | `POST /api/discover` | `{ "nicheWish": "devtools" }` (optional) | 202 `{ runId, status }`. Missing/empty niche defaults to `devtools`. |
 | `POST /api/validate` | `{ title, summary, problem, customer?, nicheTags?, estimatedHours?, deepSearch?, riskNotes?, skipClarify? }` | 202 `{ runId, status }`; invalid idea input returns 400. |
-| `GET /api/runs/:id` | — | Current run status, cost fields, steps, pending clarification/approval, result, or error. |
-| `GET /api/runs/:id/events` | — | `text/event-stream`; emits `step`, `question_required`, `approval_required`, `complete`, or `error`. |
+| `GET /api/runs/:id` | — | Persisted run status (`queued`, `running`, `awaiting_question`, `awaiting_approval`, `completed`, or `failed`), costs, steps, pending clarification/approval, result, or error. |
+| `GET /api/runs/:id/events` | — | `text/event-stream`; replays persisted events, then emits `step`, `question_required`, `approval_required`, `complete`, or `error`; PostgreSQL subscribers poll shared state. |
 | `POST /api/runs/:id/answer` | `{ "answer": "..." }` | `{ ok: true, status }`; empty answer returns 400, invalid run state returns 409. |
 | `POST /api/runs/:id/approve` | `{ "decision": "approve" }` or `{ "decision": "decline" }` | `{ ok: true, status }`; invalid decision returns 400 and invalid run state returns 409. |
 
@@ -108,6 +110,10 @@ Idea input validation requires title length 3–120, summary/problem length
 at least 10, and estimated hours 5–2000 (default 120). Customer and niche
 defaults are applied by the schema helper. `deepSearch` is Boolean-converted;
 `skipClarify` is read by the route and skips the initial question check.
+With PostgreSQL, jobs and continuation requests are stored transactionally in
+the shared queue. Workers renew leases; expired jobs are failed rather than
+replayed, because side effects may not be idempotent. SQLite development keeps
+execution in-process.
 
 Example:
 
@@ -170,7 +176,7 @@ exists for Hacker News and GitHub only. The query defaults to `devtools`.
 | Method and path | Behavior |
 |---|---|
 | `GET /api/ops/overview` | Returns `{ metrics, drift, evaluation }`; evaluation is run synchronously. |
-| `GET /api/ops/traces/:runId` | Returns `{ runId, steps }` read from the matching JSONL trace. |
+| `GET /api/ops/traces/:runId` | Returns `{ runId, steps }` from SQL trace records, with legacy JSONL fallback. |
 | `POST /api/ops/replay/:runId` | Produces an offline replay summary from recorded trace steps; does not execute providers again. |
 | `POST /api/ops/evaluate` | Runs the local evaluation harness synchronously. |
 | `GET /api/docs/status` | Returns file contents for four ADR names and selected reports, or empty strings for missing files. |

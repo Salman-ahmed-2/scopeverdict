@@ -74,6 +74,15 @@ test('tools service exposes health and validates fetch requests', async () => {
       body: JSON.stringify({ url: '' }),
     });
     assert.equal(invalid.status, 400);
+    const invalidHeaders = await fetch(`${baseUrl}/api/tools/fetch`, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer service-test-token',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ url: 'https://api.github.com', headers: ['invalid'] }),
+    });
+    assert.equal(invalidHeaders.status, 400);
   });
 });
 

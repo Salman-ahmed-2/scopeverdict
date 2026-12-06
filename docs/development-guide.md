@@ -2,8 +2,9 @@
 
 ## Prerequisites and first run
 
-Use Node.js 22+ and npm. Node 22 is important because persistence uses
-`node:sqlite`; this repository does not install a separate SQLite package.
+Use Node.js 22+ and npm. Node 22 is required for the built-in SQLite fallback.
+PostgreSQL is selected when `DATABASE_URL` is set; Redis is optional for local
+development and used by Compose.
 
 ```bash
 make run
@@ -36,29 +37,39 @@ the locally suggested rubric scores. Gemini is an optional hosted fallback;
 `SCORER_URL` is an optional HTTP scoring integration.
 `VERDICT_SERVICE_URL` enables remote M11 verdict computation; the gateway
 requires the matching `SERVICE_AUTH_TOKEN`. Without the service URL, local
-development computes verdicts in-process. `REDIS_URL` optionally enables
-shared Redis caching for M5 external HTTP responses; other application cache
-keys remain process-local. `docker compose up --build` starts the gateway,
-verdict service, and Redis.
+development computes verdicts in-process. `DATABASE_URL` selects PostgreSQL;
+if unset, local development uses SQLite. `REDIS_URL` enables shared M5 response,
+retrieval-result, and verdict caches. `docker compose up --build` starts the
+gateway, verdict service, tools service, PostgreSQL, and Redis.
+`TOOLS_SERVICE_URL` enables the authenticated M5 HTTP boundary; without it,
+local scout fetches use the same M5 implementation in-process.
 
 ## Startup and local state
 
 `server.ts` initializes the database and runs two setup paths before listening:
 
-1. `getDb()` creates `data/scopeverdict.db` if it is missing, enables SQLite
-   WAL and foreign keys, and executes `migrations/001_initial.sql`.
+1. `initializeDatabase()` selects PostgreSQL from `DATABASE_URL` or SQLite
+   from `SCOPEVERDICT_DB_PATH` (default `data/scopeverdict.db`), then applies
+   unapplied SQL files from `migrations/` using `schema_migrations`.
 2. `ensureSeedKnowledgeBase()` checks for at least 1,500 cards and inserts its
    deterministic offline snapshot when the database contains fewer.
 3. `seedDemoBaselineIdeas()` ensures the demo account has representative ideas
    on first use.
 
-User/profile/idea and knowledge-base records live in SQLite. Trace step records
-are appended to `traces/<run_id>.jsonl`; summary rows are stored in
-`traces_index`. M5 outbound HTTP response cache entries use Redis when
-`REDIS_URL` is configured and otherwise use the local TTL cache. Other cache
-keys and active run objects remain process-local. Restarting the process
-clears the local cache and active run state, although SQLite rows, Redis cache
-entries (until expiry), and trace files remain.
+User/profile/idea and knowledge-base records live in the selected SQL database.
+Trace step records and summary rows are stored in SQL (`trace_records` and
+`traces_index`). M5 outbound HTTP response and robots-policy,
+retrieval-result, and verdict cache entries use Redis when `REDIS_URL` is
+configured and otherwise use the local TTL cache. Remaining cache keys are
+process-local. Gateway IP and M5 per-domain rate limits use Redis atomically
+when configured and local in-memory counters otherwise. With PostgreSQL,
+workflow runs are enqueued transactionally and claimed by workers using
+`FOR UPDATE SKIP LOCKED`; worker leases are renewed while jobs execute, and SSE
+subscribers poll persisted run events. A job whose worker lease expires is
+failed rather than replayed because workflows can perform external or
+non-idempotent side effects. SQLite development continues to execute runs
+in-process. Redis cache entries (until expiry) and database rows remain after
+restart. Old JSONL traces are still read as a local-only compatibility fallback.
 
 Do not delete or replace the checked-in database as a casual troubleshooting
 step: it may contain local data. If a clean fixture is needed, make a separately
@@ -69,22 +80,43 @@ named copy and point a test harness at that copy rather than modifying user data
 Copy `.env.example` to `.env` for optional local settings and keep `.env`
 untracked. The most relevant variables are:
 
-- `SESSION_SECRET`: stable HMAC signing key. The generated default is ephemeral,
-  so demo and login tokens expire effectively at process restart.
+- `SESSION_SECRET`: stable HMAC signing key. Local development may leave this
+  unset, but production requires a value of at least 32 bytes. Generate one
+  with `openssl rand -hex 32` and keep it outside source control.
 - `BUDGET_DEFAULT_USD`: approval threshold for requested deep search.
 - `GEMINI_API_KEY`: hosted fallback scorer credential.
 - `SCORER_URL`: optional HTTP scorer base URL; the application appends `/score`.
 - `GITHUB_TOKEN`: optional credential for GitHub scout rate limits.
+- `TOOLS_SERVICE_URL`: optional M5 service URL; Compose/Kubernetes configure
+  this to route M4 scout requests through the authenticated tools service.
+- `SERVICE_AUTH_TOKEN`: required when either internal service URL is set.
 
-`DATABASE_URL` is reserved; the current backend continues to use SQLite.
-`REDIS_URL` optionally enables shared caching for M5 outbound HTTP responses.
+`DATABASE_URL` selects PostgreSQL when present; keep the password URL-encoded
+and store the full URL in an untracked `.env`. If it is absent, the application
+uses SQLite. `SCOPEVERDICT_DB_PATH` overrides the SQLite file path; `:memory:`
+is intended for isolated tests. `REDIS_URL` optionally enables shared M5,
+retrieval, and verdict caching.
+
+Compose defaults to development mode and can generate an ephemeral session key.
+For production, set `NODE_ENV=production` and provide a strong `SESSION_SECRET`.
+Compose includes development-only PostgreSQL credentials. Set `POSTGRES_DB`,
+`POSTGRES_USER`, and a unique `POSTGRES_PASSWORD` in an untracked `.env` before
+using Compose beyond a local throwaway environment. Kubernetes expects the
+`scopeverdict-postgres` Secret and a `scopeverdict-session` Secret containing a
+`secret` key to be provisioned separately.
 The Product Hunt and Reddit credential names in `.env.example` are not
 connected to current scout implementations.
 
 ## Tests and build
 
 - `npm run lint` is the project TypeScript check (`tsc --noEmit`).
-- `npm test` invokes Node's built-in test runner through `tsx`.
+- `npm test` invokes Node's built-in test runner through `tsx` with an in-memory
+  SQLite database and a temporary trace directory, so it does not touch the
+  checked-in database or traces.
+- The PostgreSQL adapter integration check runs against PostgreSQL 16 in CI.
+  To run it locally, set `DATABASE_URL` to a disposable database and execute
+  `npx tsx --test src/server/db/postgres.integration.ts`; it applies all
+  pending migrations and removes only its own test rows.
 - `npm run build` checks/builds the browser bundle; it is not a backend type
   check, so run lint separately.
 - The knowledge-base test seeds data and checks a 20-query Recall@5 minimum.
@@ -121,14 +153,17 @@ logs, issues, or commits.
 
 ### Readiness fails
 
-`GET /api/ready` runs knowledge-base statistics queries. Check the server error
-output and confirm the SQLite database can be opened and initialized from the
-repository root, where `migrations/001_initial.sql` is expected.
+`GET /api/ready` checks the database connection and knowledge-base statistics.
+Check the server error output, confirm PostgreSQL is reachable when
+`DATABASE_URL` is set, and ensure the versioned SQL files are present under
+`migrations/`.
 
-### A run is no longer available after restarting
+### A run was interrupted by a restart
 
-Active runs are held in a module-level Map. Persisted traces and run summaries
-may still exist, but the live run state is not restored from them.
+Run snapshots and buffered events are stored in SQL. Paused runs can be resumed
+by answering the pending question or approval. A run whose execution was
+active during process loss is recorded as failed; re-run the workflow rather
+than assuming it resumed automatically.
 
 ## Contribution checklist
 

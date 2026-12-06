@@ -4,10 +4,20 @@ import { getDb } from '../db/database';
 import { computeProfileHash } from '../cache/cache';
 import type { StudentProfile } from '../schemas/contracts';
 
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length > 0
-    ? process.env.SESSION_SECRET
-    : crypto.randomBytes(32).toString('hex');
+export function resolveSessionSecret(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.SESSION_SECRET?.trim();
+  if (env.NODE_ENV === 'production') {
+    if (!configured) {
+      throw new Error('SESSION_SECRET must be configured in production.');
+    }
+    if (Buffer.byteLength(configured, 'utf8') < 32) {
+      throw new Error('SESSION_SECRET must be at least 32 bytes in production.');
+    }
+  }
+  return configured || crypto.randomBytes(32).toString('hex');
+}
+
+const SESSION_SECRET = resolveSessionSecret();
 
 export interface AuthUser {
   id: string;
@@ -77,7 +87,7 @@ export function verifyToken(token: string): AuthUser | null {
   }
 }
 
-export function createDefaultProfile(userId: string): StudentProfile {
+export async function createDefaultProfile(userId: string): Promise<StudentProfile> {
   const db = getDb();
   const profile: StudentProfile = {
     user_id: userId,
@@ -91,29 +101,31 @@ export function createDefaultProfile(userId: string): StudentProfile {
   };
   const hash = computeProfileHash(profile);
   const now = new Date().toISOString();
-  db.prepare(
-    `INSERT OR IGNORE INTO profiles (user_id, skills, hours_per_week, weeks_available, team_size, compute, goal, interests, profile_hash, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    userId,
-    JSON.stringify(profile.skills),
-    profile.hours_per_week,
-    profile.weeks_available,
-    profile.team_size,
-    profile.compute,
-    profile.goal,
-    JSON.stringify(profile.interests),
-    hash,
-    now
+  await db.query(
+    `INSERT INTO profiles (user_id, skills, hours_per_week, weeks_available, team_size, compute, goal, interests, profile_hash, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id) DO NOTHING`,
+    [
+      userId,
+      JSON.stringify(profile.skills),
+      profile.hours_per_week,
+      profile.weeks_available,
+      profile.team_size,
+      profile.compute,
+      profile.goal,
+      JSON.stringify(profile.interests),
+      hash,
+      now,
+    ]
   );
   return profile;
 }
 
-export function registerUser(
+export async function registerUser(
   email: string,
   password: string,
   name?: string
-): { ok: true; token: string; user: AuthUser } | { ok: false; status: number; error: string } {
+): Promise<{ ok: true; token: string; user: AuthUser } | { ok: false; status: number; error: string }> {
   const cleanEmail = email.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     return { ok: false, status: 400, error: 'Please provide a valid email address.' };
@@ -122,9 +134,10 @@ export function registerUser(
     return { ok: false, status: 400, error: 'Password must be at least 6 characters.' };
   }
   const db = getDb();
-  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail) as
-    | { id: string }
-    | undefined;
+  const existing = (await db.query<{ id: string }>(
+    'SELECT id FROM users WHERE email = ?',
+    [cleanEmail]
+  )).rows[0];
   if (existing) {
     return { ok: false, status: 409, error: 'An account with this email already exists.' };
   }
@@ -137,26 +150,38 @@ export function registerUser(
   const hash = hashPassword(password);
   const now = new Date().toISOString();
 
-  db.prepare('INSERT INTO users (id, email, name, hash, created_at) VALUES (?, ?, ?, ?, ?)').run(
-    user.id,
-    user.email,
-    user.name,
-    hash,
-    now
-  );
-  createDefaultProfile(user.id);
+  try {
+    await db.transaction(async () => {
+      await db.query(
+        'INSERT INTO users (id, email, name, hash, created_at) VALUES (?, ?, ?, ?, ?)',
+        [user.id, user.email, user.name, hash, now]
+      );
+      await createDefaultProfile(user.id);
+    });
+  } catch (error) {
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      error.code === '23505'
+    ) {
+      return { ok: false, status: 409, error: 'An account with this email already exists.' };
+    }
+    throw error;
+  }
   return { ok: true, token: signToken(user), user };
 }
 
-export function loginUser(
+export async function loginUser(
   email: string,
   password: string
-): { ok: true; token: string; user: AuthUser } | { ok: false; status: number; error: string } {
+): Promise<{ ok: true; token: string; user: AuthUser } | { ok: false; status: number; error: string }> {
   const cleanEmail = email.trim().toLowerCase();
   const db = getDb();
-  const row = db
-    .prepare('SELECT id, email, name, hash FROM users WHERE email = ?')
-    .get(cleanEmail) as { id: string; email: string; name: string; hash: string } | undefined;
+  const row = (await db.query<{ id: string; email: string; name: string; hash: string }>(
+    'SELECT id, email, name, hash FROM users WHERE email = ?',
+    [cleanEmail]
+  )).rows[0];
 
   if (!row || !row.hash || !verifyPassword(password, row.hash)) {
     return { ok: false, status: 401, error: 'Invalid email or password.' };
@@ -166,25 +191,31 @@ export function loginUser(
   return { ok: true, token: signToken(user), user };
 }
 
-export function getOrCreateDemoSession(): { token: string; user: AuthUser } {
+export async function getOrCreateDemoSession(): Promise<{ token: string; user: AuthUser }> {
   const db = getDb();
   const demoEmail = 'student@nuces.edu.pk';
   const demoName = 'Salman';
-  let row = db
-    .prepare('SELECT id, email, name FROM users WHERE email = ?')
-    .get(demoEmail) as AuthUser | undefined;
+  let row = (await db.query<AuthUser>(
+    'SELECT id, email, name FROM users WHERE email = ?',
+    [demoEmail]
+  )).rows[0];
 
   if (!row) {
     const id = 'u_demo_01';
     const now = new Date().toISOString();
     // Demo account signs in exclusively via the explicit demo session route (empty hash cannot match password login)
-    db.prepare(
-      'INSERT OR IGNORE INTO users (id, email, name, hash, created_at) VALUES (?, ?, ?, ?, ?)'
-    ).run(id, demoEmail, demoName, '', now);
-    createDefaultProfile(id);
-    row = { id, email: demoEmail, name: demoName };
+    await db.query(
+      'INSERT INTO users (id, email, name, hash, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(email) DO NOTHING',
+      [id, demoEmail, demoName, '', now]
+    );
+    row = (await db.query<AuthUser>(
+      'SELECT id, email, name FROM users WHERE email = ?',
+      [demoEmail]
+    )).rows[0];
+    if (!row) throw new Error('Failed to create or load the demo user.');
+    await createDefaultProfile(row.id);
   } else if (row.name !== demoName) {
-    db.prepare('UPDATE users SET name = ? WHERE id = ?').run(demoName, row.id);
+    await db.query('UPDATE users SET name = ? WHERE id = ?', [demoName, row.id]);
     row = { ...row, name: demoName };
   }
 
