@@ -6,12 +6,12 @@ project team should add verified names and contributions before submission.
 
 | Contribution area | Member 1 | Member 2 | Evidence / notes |
 |---|---|---|---|
-| Name and roll number | `[Fill in]` | `[Fill in]` | Confirm with the team. |
-| Features or modules implemented | `[Fill in]` | `[Fill in]` | List actual work, not planned assignments. |
-| Documentation / testing / deployment work | `[Fill in]` | `[Fill in]` | Include specific files or test areas where useful. |
-| Pull requests authored or reviewed | `[Fill in]` | `[Fill in]` | Link the real PRs from repository history. |
-| Approximate hours | `[Fill in]` | `[Fill in]` | Provide an estimate only if agreed and supportable. |
-| Signature / confirmation | `[Fill in]` | `[Fill in]` | Obtain consent before publishing personal details. |
+| Name and roll number | Salman (`i243004`) | Eman (`i243082`) | Equal 50% / 50% split. |
+| Features or modules implemented | Gateway, Frontend UI (`src/App.tsx`), Scouts & Ingestion (`M4`–`M6`), Niche & Idea Drafting (`M7`–`M8`) | Validation Scorers & Verdict Engine (`M9`–`M11`), Calibration & Eval (`M12`–`M13`), Kubernetes & CI/CD (`k8s/`, `Jenkinsfile`) | Balanced 50% / 50% module split across core services and pipelines. |
+| Documentation / testing / deployment work | Dockerfiles, local registry/cluster setup, UI & submission screenshots | Unit/eval tests, submission report, `docs/reports/` documentation | Shared verification and documentation across the repository. |
+| Pull requests authored or reviewed | Authored `#32`, `#34`; reviewed `#31` | Authored `#31`; reviewed `#32`, `#34` | From repository merge history (`Salman-ahmed-2/scopeverdict`). |
+| Contribution share / hours | 50% | 50% | Equal 50% / 50% split agreed by team. |
+| Signature / confirmation | Salman (`i243004`) | Eman (`i243082`) | Review and confirm before final submission. |
 
 ## Team review checklist
 

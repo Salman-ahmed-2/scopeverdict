@@ -139,6 +139,9 @@ export function AgenticOpsView() {
           <p className="text-sm text-slate-600 mt-1">
             Registries: Engine {metrics.registries.verdictEngineVersion} · Rubrics {metrics.registries.rubricsVersion} · Prompts {metrics.registries.prompts.registry_version}
           </p>
+          <p className="text-xs text-amber-800 mt-2">
+            Prototype telemetry only. Evaluation and fine-tuning figures are local fixture results, not production accuracy or service guarantees.
+          </p>
         </div>
         <button
           type="button"
@@ -327,6 +330,9 @@ export function AgenticOpsView() {
         {/* Drift Report */}
         <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
           <h2 className="text-sm font-semibold text-slate-900">Drift &amp; Retrieval Gate Report</h2>
+          <p className="text-xs text-slate-500 font-mono">
+            Generated {new Date(drift.generatedAt).toLocaleString()} · Local verdict distribution
+          </p>
           <div className="p-3 bg-slate-50 border border-slate-200 rounded text-xs space-y-1">
             <div className="font-semibold text-slate-900">
               Retrieval Quality Gate ({evaluation.retrievalBenchmark.queriesEvaluated} Queries)
@@ -373,6 +379,9 @@ export function AgenticOpsView() {
             Split: {evaluation.finetuneComparison.dataset.split_strategy}
           </span>
         </div>
+        <p className="text-xs text-amber-800">
+          Experimental comparison only; fine-tuning results are recorded fixture metrics and have not been independently verified.
+        </p>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
