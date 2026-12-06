@@ -484,21 +484,22 @@ spec:
             httpGet:
               path: /ready
               port: 8004
-            initialDelaySeconds: 3
-            periodSeconds: 10
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            failureThreshold: 12
           livenessProbe:
             httpGet:
               path: /health
               port: 8004
-            initialDelaySeconds: 5
+            initialDelaySeconds: 15
             periodSeconds: 15
           resources:
             requests:
-              cpu: 25m
-              memory: 64Mi
+              cpu: 250m
+              memory: 2Gi
             limits:
-              cpu: 150m
-              memory: 192Mi
+              cpu: 2000m
+              memory: 6Gi
 ---
 apiVersion: v1
 kind: Service
