@@ -1,4 +1,6 @@
 {
+  "verification_status": "UNVERIFIED_REPORTED_RESULTS",
+  "methodology_note": "These metrics are retained as historical reported values only. The previous dataset builder generated formula-derived labels and set human_checked by row index; no human-review records, model weights, or reproducible run artifacts were verified. Do not present these values as measured fine-tuning results.",
   "dataset": {
     "total_examples": 320,
     "human_checked_test": 68,
