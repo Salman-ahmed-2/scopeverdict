@@ -81,6 +81,10 @@ Never put secrets in frontend code, checked-in environment files, or sample
 configuration. More about the architecture, endpoints, database, scoring, and
 operations is in the [documentation index](docs/README.md).
 
+To run the containerized gateway and the M11 verdict service together, use
+`docker compose up --build`. This requires Docker Compose; Redis is also
+started but is not yet connected to application caching.
+
 ## Common development commands
 
 | Command | What it does |
@@ -119,15 +123,15 @@ npx --yes tsx --test src/server/m13/agenticOps.test.ts
 | `config/`, `rubrics/`, `prompts/` | Verdict thresholds/weights, scoring anchors, and prompt registry metadata. |
 | `eval/`, `src/server/**/*.test.ts` | Retrieval queries, labelled evaluation data, benchmark metadata, and tests. |
 | `jobs/finetune/` | Dataset generation, training, and a small scorer HTTP service example. |
-| `services/`, `docker-compose.yml`, `k8s/`, `Jenkinsfile`, `.github/workflows/` | Container and deployment experiments; see deployment caveats in the docs. |
+| `services/`, `docker-compose.yml`, `k8s/`, `Jenkinsfile`, `.github/workflows/` | Gateway/M11 container wiring plus other deployment experiments; see architecture caveats in the docs. |
 | `docs/` | Architecture, requirements, API/schema, decisions, operations, and limitations. |
 
 ## Architecture at a glance
 
-The shipped application is a **single Express process** with backend modules
-imported directly into `server.ts`. It initializes SQLite, seeds the local
-knowledge base when needed, and launches workflows in-process. Redis and the
-separately named service containers are not dependencies of this runtime.
+Local development runs one Express process with backend modules imported into
+`server.ts`. Compose/Kubernetes additionally route M11 verdict computations to
+an authenticated HTTP service. The gateway still initializes SQLite and runs
+most workflow modules in-process; Redis and PostgreSQL are not connected.
 
 The typical Validate path is:
 
@@ -140,7 +144,8 @@ The typical Validate path is:
 5. Compute six dimension scores, using the configured rubric and optionally
    consulting `SCORER_URL` or Gemini.
 6. Apply evidence, feasibility, risk, and duplicate gates and compute the
-   weighted verdict, confidence, stability, and What-If suggestions.
+   weighted verdict, confidence, stability, and What-If suggestions, locally
+   or through the configured M11 service.
 7. Save an idea version, trace the steps, and stream run events over SSE.
 
 See [System Overview](docs/architecture/system-overview.md) for boundaries and
@@ -148,14 +153,11 @@ See [System Overview](docs/architecture/system-overview.md) for boundaries and
 
 ## Containers and Kubernetes
 
-`docker compose up --build` is provided as a deployment experiment. It starts
-Redis and builds the gateway image, but the current gateway uses SQLite and an
-in-process cache; the Redis container is not connected to it.
-
-The Kubernetes manifests and service Dockerfiles describe a desired split
-topology, but several service containers run module files directly and the
-application has no inter-service client wiring or Postgres driver. Treat these
-manifests as work in progress, not as a verified production deployment. Read
+`docker compose up --build` starts the gateway and the authenticated M11
+verdict service. Redis also starts but is not yet connected to app caching;
+the gateway continues to use SQLite. The other Kubernetes service images are
+not yet independently callable services. Treat these manifests as work in
+progress, not as a verified production deployment. Read
 [Deployment Architecture](docs/architecture/deployment-architecture.md)
 before deploying.
 

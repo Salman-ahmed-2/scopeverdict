@@ -34,6 +34,11 @@ There is no required model API key for the normal local workflow. Without a
 configured remote scorer, `src/server/m10/scoringModel.ts` validates and returns
 the locally suggested rubric scores. Gemini is an optional hosted fallback;
 `SCORER_URL` is an optional HTTP scoring integration.
+`VERDICT_SERVICE_URL` enables remote M11 verdict computation; the gateway
+requires the matching `SERVICE_AUTH_TOKEN`. Without the service URL, local
+development computes verdicts in-process. `docker compose up --build` starts
+the gateway and verdict service; Redis is present in Compose but is not yet
+used by the application.
 
 ## Startup and local state
 
