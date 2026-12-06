@@ -4,6 +4,7 @@ pipeline {
     TAG = "${env.GIT_COMMIT.take(7)}"
     NAMESPACE = "idea-validator"
     REGISTRY = "${env.DOCKER_REGISTRY ?: 'localhost:5000'}"
+    K8S_REGISTRY = "${env.K8S_REGISTRY ?: (env.DOCKER_REGISTRY == 'localhost:5000' || !env.DOCKER_REGISTRY ? 'host.docker.internal:5000' : env.DOCKER_REGISTRY)}"
   }
   triggers {
     pollSCM('H/2 * * * *')
@@ -37,7 +38,10 @@ pipeline {
             kubectl apply -f k8s/configmap.yaml
             kubectl apply -f k8s/deployments.yaml
             kubectl apply -f k8s/networkpolicy.yaml
-            kubectl set image deploy/gateway gateway=${REGISTRY}/scopeverdict-gateway:${TAG} -n ${NAMESPACE}
+            kubectl set image deploy/gateway gateway=${K8S_REGISTRY}/scopeverdict-gateway:${TAG} -n ${NAMESPACE}
+            kubectl set image deploy/tool-layer tool-layer=${K8S_REGISTRY}/scopeverdict-tools:${TAG} -n ${NAMESPACE}
+            kubectl set image deploy/verdict-engine verdict-engine=${K8S_REGISTRY}/scopeverdict-verdict:${TAG} -n ${NAMESPACE}
+            kubectl set image deploy/model-server scorer=${K8S_REGISTRY}/scopeverdict-scorer:${TAG} -n ${NAMESPACE}
             kubectl rollout status deploy/gateway -n ${NAMESPACE} --timeout=120s
           '''
         }
