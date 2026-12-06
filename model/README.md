@@ -39,6 +39,43 @@ predictions and metrics, and `training_metadata.json`. The adapter is **not** a
 standalone full model: it must be loaded with the exact base model ID recorded
 in the metadata.
 
+## Run the adapter with the app locally
+
+Extract the downloaded archive into the ignored `model/scorer-lora-m10/`
+directory, then start the scorer service from the repository root:
+
+```bash
+mkdir -p model/scorer-lora-m10
+unzip -o model/scorer-lora-m10.zip -d model/scorer-lora-m10
+python3 -m venv .venv-scorer
+. .venv-scorer/bin/activate
+python -m pip install -r jobs/finetune/requirements-serve.txt
+export SCORER_ADAPTER_PATH="$PWD/model/scorer-lora-m10"
+uvicorn serve_scorer:app --app-dir jobs/finetune --host 127.0.0.1 --port 8004
+```
+
+The first startup downloads the Qwen base model and can require several
+gigabytes of RAM and disk; CPU inference may be slow. Wait for
+`http://127.0.0.1:8004/ready` to return
+`"ready": true`. In a second terminal, set `SCORER_URL=http://127.0.0.1:8004`
+in the app's local `.env` and start the app. Inference may take up to 60
+seconds per request; the app allows up to three minutes for queued scoring
+requests. Failed or invalid scorer responses fall back to the app's existing
+local scoring path.
+
+The scorer service does not authenticate requests. Keep it bound to localhost
+for local use; do not expose port 8004 publicly. The checked-in Kubernetes
+example does not mount this model artifact and is not ready to serve the
+adapter without additional model storage and memory configuration.
+
+To run the whole app with Docker Compose instead, extract the adapter as
+above, then run `docker compose up --build` from the repository root. Compose
+mounts `model/scorer-lora-m10/` into the scorer container and connects the
+gateway to it at `http://scorer:8004`. The container uses CPU-only PyTorch;
+first startup downloads the base model and can be slow. The gateway may start
+while the model is loading and will use its existing local scoring fallback
+until the scorer becomes ready.
+
 ## Optional public raw-data source (not M10 labels)
 
 [Funding Successful Projects on Kickstarter](https://www.kaggle.com/datasets/codename007/funding-successful-projects)

@@ -40,9 +40,20 @@ requires the matching `SERVICE_AUTH_TOKEN`. Without the service URL, local
 development computes verdicts in-process. `DATABASE_URL` selects PostgreSQL;
 if unset, local development uses SQLite. `REDIS_URL` enables shared M5 response,
 retrieval-result, and verdict caches. `docker compose up --build` starts the
-gateway, verdict service, tools service, PostgreSQL, and Redis.
+gateway, verdict service, tools service, fine-tuned scorer, PostgreSQL, and
+Redis. The scorer requires the adapter to be extracted under
+`model/scorer-lora-m10/` first.
 `TOOLS_SERVICE_URL` enables the authenticated M5 HTTP boundary; without it,
 local scout fetches use the same M5 implementation in-process.
+
+To run the fine-tuned M10 adapter locally, see the setup commands in
+[`model/README.md`](../model/README.md). The scorer service requires the
+extracted adapter directory, downloads the configured Qwen base model from
+Hugging Face on first startup, and listens on port 8004. Set
+`SCORER_URL=http://127.0.0.1:8004` in the app environment to enable it, or use
+the Compose scorer service described in the model guide. Model inference can
+take up to 60 seconds per request; without a healthy scorer, the app uses its
+existing local scoring path.
 
 ## Startup and local state
 

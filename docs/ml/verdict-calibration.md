@@ -33,9 +33,10 @@ and returns it with the configured rubric version. There are optional paths:
 - For demand, competition, and differentiation, zero evidence causes an
   explicit abstention score with low confidence.
 
-The repository does not include trained model weights in the application
-runtime. `jobs/finetune/serve_scorer.py` is a fixed-score FastAPI example, not a
-loaded LoRA model. `jobs/finetune/build_dataset.py` now requires a supplied
+The app does not load model weights in-process. `jobs/finetune/serve_scorer.py`
+loads the QLoRA adapter from `SCORER_ADAPTER_PATH` and its configured base model
+from Hugging Face when run as a separate HTTP service. Follow
+[`model/README.md`](../../model/README.md) to start it locally. `jobs/finetune/build_dataset.py` requires a supplied
 JSONL file of evidence-backed labels, separates reviewer-attested examples
 from training data by idea ID, and validates the minimum counts and score
 coverage. It does not create labels or verify that reviewer attestations are
