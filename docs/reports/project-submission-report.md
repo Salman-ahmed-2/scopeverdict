@@ -201,11 +201,17 @@ requires insecure-registry configuration in Docker Desktop and pushing the
 updated manifests.
 
 Kubernetes assets describe a gateway, module workloads, PostgreSQL (with
-`postgres-secret` for `POSTGRES_PASSWORD`), ingress, HPA, jobs, and
-NetworkPolicies. The shipped app still uses SQLite and process-local cache/run
-state; it does not connect to PostgreSQL/Redis or call the separate module
-containers. Live cluster rollout, storage, ingress, and CNI behavior require
-verification in the target cluster.
+`postgres-secret` for `POSTGRES_PASSWORD`), PVCs (`gateway-data-pvc`,
+`gateway-traces-pvc`), ingress, HPA, jobs, and NetworkPolicies. On the local
+Docker Desktop cluster (`idea-validator` namespace), `deploy/gateway` (2/2
+with `runAsUser: 100` / `runAsGroup: 101` / `fsGroup: 101`), `model-server`
+(1/1), and `postgres-0` (1/1) reached `Running` state on tag `1874b2a`, a
+failed `bad-tag` rollout was rolled back via `kubectl rollout undo`, and
+NetworkPolicy egress enforcement was verified (`gateway` external `443` timed
+out while internal service traffic returned `200`, and `app=tool-layer`
+permitted external `443`). `tool-layer` and `verdict-engine` containers still
+exit with code `0` because their Dockerfiles invoke library modules rather than
+HTTP listeners, and the shipped app remains SQLite-backed in local mode.
 
 M5's local per-host counter allows 30 requests per minute, applies a default
 six-second abort timeout, follows at most three manually validated redirects,
@@ -229,9 +235,12 @@ contracts and deployment secrets; then test health, auth, a complete run,
 rollback, and both allowed/blocked egress in a disposable cluster.
 
 The [screenshot checklist](./screenshot-evidence-checklist.md) lists all 22
-requested evidence captures. GitHub protections/PRs, Actions/Jenkins runs,
-pods, rollout/rollback, and NetworkPolicy screenshots require genuine external
-platform evidence and are not fabricated here. The repository has four ADRs
+requested evidence captures: S08–S10 (`08-kubernetes-pods-running.png`,
+`09-rollout.png`, `10-rollback.png`) and S12–S22 (`12-profile.png` through
+`22-finetuning-comparison.png`) are captured under `docs/screenshots/`, and
+NetworkPolicy enforcement (S11) has been verified on the local cluster.
+GitHub protections/PRs and Actions/Jenkins runs (S01–S07) require external CI
+captures. The repository has four ADRs
 and an AI-usage log. The [contribution table](./contribution-table.md) records
 the 50% / 50% split between Salman (`i243004`) and Eman (`i243082`), pending
 final member confirmation before submission.
@@ -242,3 +251,33 @@ On 6 December 2026, `npm run lint`, `npm run build`, and the focused M5, M6,
 M11, M12, and M13 suite passed; the focused suite reported 13 tests and zero
 failures. The retrieval and confusion-matrix calculations are described above.
 These checks do not replace external CI or a live deployment.
+
+## Appendix: Screenshot Evidence
+
+![S08 — Kubernetes pods running in idea-validator](../screenshots/08-kubernetes-pods-running.png)
+
+![S09 — Gateway deployment rollout completed (1874b2a)](../screenshots/09-rollout.png)
+
+![S10 — Gateway deployment rollback restored prior revision](../screenshots/10-rollback.png)
+
+![S12 — Student profile used for feasibility scoring](../screenshots/12-profile.png)
+
+![S13 — Discover results and recorded activity](../screenshots/13-discover-results.png)
+
+![S14 — Verdict card with score, confidence, gates, dimensions, and evidence](../screenshots/14-verdict-card.png)
+
+![S15 — Verdict challenge submission and outcome](../screenshots/15-challenge.png)
+
+![S16 — What-If adjustment recorded as version 2](../screenshots/16-what-if-version-2.png)
+
+![S17 — Insufficient evidence verdict and missing evidence reason](../screenshots/17-insufficient-evidence.png)
+
+![S18 — Trace view showing recorded run and steps](../screenshots/18-trace.png)
+
+![S19 — AgenticOps dashboard with prototype metrics and caveats](../screenshots/19-agentops-dashboard.png)
+
+![S20 — Drift report with timestamp and verdict distribution](../screenshots/20-drift-report.png)
+
+![S21 — Retrieval quality result with seed-corpus warning](../screenshots/21-retrieval-result.png)
+
+![S22 — M10t fine-tuning comparison with fixture-results caveat](../screenshots/22-finetuning-comparison.png)
