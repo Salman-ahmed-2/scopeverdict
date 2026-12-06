@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import type { Response } from 'express';
 import { getDb } from '../db/database';
-import { appCache, verdictCacheKey } from '../cache/cache';
+import { verdictCacheKey } from '../cache/cache';
+import { setSharedCache } from '../cache/sharedCache';
 import { getProfile, saveNewIdeaVersion } from '../m2/profileService';
 import { runScout } from '../m4/scouts';
 import { ingestCards } from '../m6/ingestion';
@@ -161,7 +162,7 @@ export async function startDiscoverRun(
 async function executeDiscover(run: OrchestratorRun, rawWish: string): Promise<void> {
   const startedAt = Date.now();
   try {
-    const profile = getProfile(run.userId);
+    const profile = await getProfile(run.userId);
     const screen = screenUserInput(rawWish);
 
     addTraceStep(run, {
@@ -181,7 +182,7 @@ async function executeDiscover(run: OrchestratorRun, rawWish: string): Promise<v
       error: null,
     });
 
-    const debate = runIdeationDebate(profile, screen.cleanText);
+    const debate = await runIdeationDebate(profile, screen.cleanText);
 
     addTraceStep(run, {
       parent_step: 1,
@@ -203,7 +204,7 @@ async function executeDiscover(run: OrchestratorRun, rawWish: string): Promise<v
     const survivors: NonNullable<OrchestratorRun['discoverResult']>['survivors'] = [];
 
     for (const draft of debate.survivors) {
-      const evSearch = searchKnowledgeBase({
+      const evSearch = await searchKnowledgeBase({
         query: `${draft.title} ${draft.problem}`,
         niche: draft.nicheTags[0],
         limit: 6,
@@ -273,7 +274,7 @@ async function executeDiscover(run: OrchestratorRun, rawWish: string): Promise<v
         exact_clone_product: valOut.exact_clone_product,
       });
 
-      const saved = saveNewIdeaVersion(
+      const saved = await saveNewIdeaVersion(
         run.userId,
         'generated',
         {
@@ -332,7 +333,7 @@ async function executeDiscover(run: OrchestratorRun, rawWish: string): Promise<v
     };
     run.status = 'completed';
 
-    upsertTraceIndex({
+    await upsertTraceIndex({
       run_id: run.runId,
       user_id: run.userId,
       workflow: 'discover',
@@ -345,7 +346,7 @@ async function executeDiscover(run: OrchestratorRun, rawWish: string): Promise<v
   } catch (err) {
     run.status = 'failed';
     run.error = err instanceof Error ? err.message : 'Discover workflow failed';
-    upsertTraceIndex({
+    await upsertTraceIndex({
       run_id: run.runId,
       user_id: run.userId,
       workflow: 'discover',
@@ -401,7 +402,7 @@ async function continueValidateRun(
   const startedAt = Date.now();
   const ctx = run.validateContext!;
   try {
-    const profile = getProfile(run.userId);
+    const profile = await getProfile(run.userId);
     const availableHours =
       profile.hours_per_week * profile.weeks_available * profile.team_size;
 
@@ -458,7 +459,7 @@ async function continueValidateRun(
     if (ctx.deepSearch && approvalGranted) {
       const scoutRes = await runScout('hackernews', ctx.title);
       if (scoutRes.cards.length > 0) {
-        ingestCards(scoutRes.cards, 'on-demand-scout');
+        await ingestCards(scoutRes.cards, 'on-demand-scout');
       }
       addTraceStep(run, {
         parent_step: 1,
@@ -479,7 +480,7 @@ async function continueValidateRun(
     }
 
     // Hybrid RAG Search (M6)
-    const searchRes = searchKnowledgeBase({
+    const searchRes = await searchKnowledgeBase({
       query: `${ctx.title} ${ctx.summary} ${ctx.problem}`,
       niche: ctx.nicheTags[0],
       limit: 8,
@@ -543,7 +544,7 @@ async function continueValidateRun(
       config: rules,
     });
 
-    const saved = saveNewIdeaVersion(
+    const saved = await saveNewIdeaVersion(
       run.userId,
       'own',
       {
@@ -569,7 +570,7 @@ async function continueValidateRun(
       profile.profile_hash,
       rules.versions.rubrics
     );
-    appCache.set(vKey, saved.verdict);
+    await setSharedCache(vKey, saved.verdict, 15 * 60 * 1000);
 
     addTraceStep(run, {
       parent_step: 2,
@@ -596,7 +597,7 @@ async function continueValidateRun(
     };
     run.status = 'completed';
 
-    upsertTraceIndex({
+    await upsertTraceIndex({
       run_id: run.runId,
       user_id: run.userId,
       workflow: 'validate',
@@ -609,7 +610,7 @@ async function continueValidateRun(
   } catch (err) {
     run.status = 'failed';
     run.error = err instanceof Error ? err.message : 'Validate workflow failed';
-    upsertTraceIndex({
+    await upsertTraceIndex({
       run_id: run.runId,
       user_id: run.userId,
       workflow: 'validate',
@@ -636,21 +637,22 @@ export function answerRunQuestion(runId: string, answer: string): boolean {
   return true;
 }
 
-export function resolveRunApproval(runId: string, decision: 'approve' | 'decline'): boolean {
+export async function resolveRunApproval(runId: string, decision: 'approve' | 'decline'): Promise<boolean> {
   const run = runs.get(runId);
   if (!run || run.status !== 'awaiting_approval') {
     return false;
   }
   const db = getDb();
-  db.prepare(
-    'INSERT INTO approvals (id, run_id, action, estimated_cost_usd, decision, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run(
-    `apr_${crypto.randomUUID().slice(0, 8)}`,
-    runId,
-    run.pendingApproval?.action || 'deep_search',
-    run.pendingApproval?.estimatedCostUsd || 0,
-    decision,
-    new Date().toISOString()
+  await db.query(
+    'INSERT INTO approvals (id, run_id, action, estimated_cost_usd, decision, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    [
+      `apr_${crypto.randomUUID().slice(0, 8)}`,
+      runId,
+      run.pendingApproval?.action || 'deep_search',
+      run.pendingApproval?.estimatedCostUsd || 0,
+      decision,
+      new Date().toISOString(),
+    ]
   );
 
   run.pendingApproval = undefined;

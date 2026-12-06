@@ -9,17 +9,17 @@ export interface ClaimCheckResult {
   verdictNote: string;
 }
 
-export function verifyClaimAgainstEvidence(
+export async function verifyClaimAgainstEvidence(
   claimText: string,
   citedIds: string[],
   retrievedEvidence: EvidenceItem[]
-): ClaimCheckResult {
+): Promise<ClaimCheckResult> {
   const retrievedMap = new Map(retrievedEvidence.map((e) => [e.evidence_id, e]));
   const verifiedIds: string[] = [];
   const rejectedIds: string[] = [];
 
   for (const id of citedIds) {
-    if (retrievedMap.has(id) || verifyEvidenceIdExists(id)) {
+    if (retrievedMap.has(id) || (await verifyEvidenceIdExists(id))) {
       verifiedIds.push(id);
     } else {
       rejectedIds.push(id);
@@ -78,17 +78,17 @@ export function checkBudgetApprovalRequired(
   };
 }
 
-export function evaluateSkepticChallenge(
+export async function evaluateSkepticChallenge(
   dimension: DimensionName,
   objectionText: string,
   citedIds: string[],
   retrievedEvidence: EvidenceItem[]
-): {
+): Promise<{
   accepted: boolean;
   defenseOrPenaltyNote: string;
   verifiedIds: string[];
-} {
-  const check = verifyClaimAgainstEvidence(objectionText, citedIds, retrievedEvidence);
+}> {
+  const check = await verifyClaimAgainstEvidence(objectionText, citedIds, retrievedEvidence);
   if (check.supported) {
     return {
       accepted: true,

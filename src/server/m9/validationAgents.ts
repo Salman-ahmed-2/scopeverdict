@@ -54,7 +54,7 @@ export async function runParallelValidationAgents(
   const nSources = distinctCards.size;
   const nPlatforms = distinctPlatforms.size;
 
-  const niches = analyzeNiches(idea.nicheTags[0]);
+  const niches = await analyzeNiches(idea.nicheTags[0]);
   const primaryNiche = niches[0];
   const trendGrowth = primaryNiche ? primaryNiche.trend_slope : 0.12;
 

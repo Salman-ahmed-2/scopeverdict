@@ -19,7 +19,7 @@ import type {
   VerdictType,
 } from '../schemas/contracts';
 
-const TRACES_DIR = path.resolve(process.cwd(), 'traces');
+const TRACES_DIR = path.resolve(process.env.SCOPEVERDICT_TRACES_DIR || 'traces');
 
 function ensureTracesDir(): void {
   if (!fs.existsSync(TRACES_DIR)) {
@@ -33,40 +33,42 @@ export function appendTraceRecord(record: TraceRecord): void {
   fs.appendFileSync(filePath, `${JSON.stringify(record)}\n`, 'utf8');
 }
 
-export function upsertTraceIndex(params: {
+export async function upsertTraceIndex(params: {
   run_id: string;
   user_id: string;
   workflow: 'discover' | 'validate' | 'challenge' | 'whatif';
   cost_usd: number;
   latency_ms: number;
   status: string;
-}): void {
+}): Promise<void> {
   const db = getDb();
   const now = new Date().toISOString();
-  db.prepare(
+  await db.query(
     `INSERT INTO traces_index (run_id, user_id, workflow, cost_usd, latency_ms, status, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(run_id) DO UPDATE SET
        cost_usd = excluded.cost_usd,
        latency_ms = excluded.latency_ms,
-       status = excluded.status`
-  ).run(
-    params.run_id,
-    params.user_id,
-    params.workflow,
-    Math.round(params.cost_usd * 100000) / 100000,
-    Math.round(params.latency_ms),
-    params.status,
-    now
+       status = excluded.status`,
+    [
+      params.run_id,
+      params.user_id,
+      params.workflow,
+      Math.round(params.cost_usd * 100000) / 100000,
+      Math.round(params.latency_ms),
+      params.status,
+      now,
+    ]
   );
 }
 
-export function traceBelongsToUser(runId: string, userId: string): boolean {
+export async function traceBelongsToUser(runId: string, userId: string): Promise<boolean> {
   const safeId = path.basename(runId);
   if (safeId !== runId) return false;
-  const row = getDb()
-    .prepare('SELECT user_id FROM traces_index WHERE run_id = ?')
-    .get(safeId) as { user_id: string } | undefined;
+  const row = (await getDb().query<{ user_id: string }>(
+    'SELECT user_id FROM traces_index WHERE run_id = ?',
+    [safeId]
+  )).rows[0];
   return row?.user_id === userId;
 }
 
@@ -244,19 +246,19 @@ export function runEvaluationHarness(): {
   };
 }
 
-export function getDriftReport(): {
+export async function getDriftReport(): Promise<{
   generatedAt: string;
-  kbStats: ReturnType<typeof getKnowledgeBaseStats>;
+  kbStats: Awaited<ReturnType<typeof getKnowledgeBaseStats>>;
   topNiches: Array<{ name: string; size: number; trend_label: string; trend_slope: number }>;
   verdictDistribution: Array<{ verdict: string; count: number }>;
   alerts: string[];
-} {
+}> {
   const db = getDb();
-  const kbStats = getKnowledgeBaseStats();
-  const niches = analyzeNiches();
-  const dist = db
-    .prepare('SELECT verdict, COUNT(*) AS count FROM verdicts GROUP BY verdict')
-    .all() as Array<{ verdict: string; count: number }>;
+  const kbStats = await getKnowledgeBaseStats();
+  const niches = await analyzeNiches();
+  const dist = (await db.query<{ verdict: string; count: number }>(
+    'SELECT verdict, COUNT(*) AS count FROM verdicts GROUP BY verdict'
+  )).rows;
 
   const alerts: string[] = [];
   if (kbStats.freshness.recent90d < kbStats.totalCards * 0.2) {
@@ -281,7 +283,7 @@ export function getDriftReport(): {
   };
 }
 
-export function getAgenticMetrics(): {
+export async function getAgenticMetrics(): Promise<{
   runsTotal: number;
   avgCostPerRunUsd: number;
   avgLatencyMs: number;
@@ -302,30 +304,26 @@ export function getAgenticMetrics(): {
     rubricsVersion: string;
     verdictEngineVersion: string;
   };
-} {
+}> {
   const db = getDb();
-  const agg = db
-    .prepare(
+  const agg = (await db.query<{ cnt: number; avg_cost: number; avg_lat: number }>(
       'SELECT COUNT(*) AS cnt, COALESCE(AVG(cost_usd), 0) AS avg_cost, COALESCE(AVG(latency_ms), 0) AS avg_lat FROM traces_index'
-    )
-    .get() as { cnt: number; avg_cost: number; avg_lat: number };
+  )).rows[0];
 
-  const approvalsCount = (
-    db.prepare('SELECT COUNT(*) AS cnt FROM approvals').get() as { cnt: number }
-  ).cnt;
+  const approvalsCount = (await db.query<{ cnt: number }>(
+    'SELECT COUNT(*) AS cnt FROM approvals'
+  )).rows[0].cnt;
 
-  const recentRuns = db
-    .prepare(
-      'SELECT run_id, workflow, cost_usd, latency_ms, status, created_at FROM traces_index ORDER BY created_at DESC LIMIT 15'
-    )
-    .all() as Array<{
+  const recentRuns = (await db.query<{
     run_id: string;
     workflow: string;
     cost_usd: number;
     latency_ms: number;
     status: string;
     created_at: string;
-  }>;
+  }>(
+      'SELECT run_id, workflow, cost_usd, latency_ms, status, created_at FROM traces_index ORDER BY created_at DESC LIMIT 15'
+  )).rows;
 
   const promptsPath = path.resolve(process.cwd(), 'prompts', 'registry.json');
   const prompts = JSON.parse(fs.readFileSync(promptsPath, 'utf8'));
