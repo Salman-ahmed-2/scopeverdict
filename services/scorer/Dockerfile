@@ -8,7 +8,6 @@ RUN useradd -m app
 WORKDIR /app
 COPY --from=build /install /usr/local
 COPY jobs/finetune/serve_scorer.py ./serve_scorer.py
-COPY model/scorer-lora-m10 /models/scorer-lora-m10
 ENV HF_HOME=/models/hf-cache \
     SCORER_ADAPTER_PATH=/models/scorer-lora-m10 \
     SCORER_BASE_MODEL=Qwen/Qwen2.5-1.5B-Instruct
