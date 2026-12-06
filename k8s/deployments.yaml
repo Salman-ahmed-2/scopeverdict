@@ -42,6 +42,8 @@ spec:
     spec:
       securityContext:
         runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
         fsGroup: 101
       containers:
         - name: gateway
@@ -132,6 +134,8 @@ spec:
     spec:
       securityContext:
         runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
       containers:
         - name: tool-layer
           image: registry/scopeverdict-tools:sha-placeholder
@@ -162,6 +166,8 @@ spec:
     spec:
       securityContext:
         runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
       containers:
         - name: verdict-engine
           image: registry/scopeverdict-verdict:sha-placeholder
@@ -195,6 +201,8 @@ spec:
     spec:
       securityContext:
         runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
       containers:
         - name: scorer
           image: registry/scopeverdict-scorer:sha-placeholder
