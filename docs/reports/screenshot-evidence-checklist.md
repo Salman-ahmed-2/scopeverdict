@@ -17,8 +17,8 @@ cluster state; S01–S07 remain outstanding as noted below.
 | S05 | `05-actions-failing.png` | GitHub Actions shows the actual failing check and diagnostic context. | Requires a real failing run. |
 | S06 | `06-jenkins-green.png` | Jenkins pipeline completed successfully for the selected build. | Requires a real successful run. |
 | S07 | `07-jenkins-failing.png` | Jenkins pipeline shows the actual failed stage and diagnostic context. | Requires a real failing run. |
-| S08 | `08-kubernetes-pods-running.png` | Required project workloads are running in the target namespace. | Incomplete: only the single-process gateway app pod is `1/1 Ready`; the per-module topology in the rubric is not implemented. Existing PostgreSQL is not connected to the app. Previous screenshot is obsolete. |
-| S09 | `09-rollout.png` | Deployment rollout completed for the identified image/version. | Current rollout verified for `localhost:5000/scopeverdict-gateway:20261206-final`; capture needs updating. |
+| S08 | `08-kubernetes-pods-running.png` | Required project workloads are running in the target namespace. | Incomplete: gateway, M11 verdict, and Redis pods are `1/1 Ready`, but the remaining per-module topology is not implemented. Existing PostgreSQL is not connected to the app. Previous screenshot is obsolete. |
+| S09 | `09-rollout.png` | Deployment rollout completed for the identified image/version. | Gateway `20261206-redis`, verdict `20261206-m11-svc`, and Redis rollouts verified; capture needs updating. |
 | S10 | `10-rollback.png` | Rollback restored the prior deployment after the identified failure. | Not verified for the current deployment; capture remains outstanding. |
 | S11 | `11-networkpolicy-test.png` | NetworkPolicy test demonstrates both the permitted and denied path. | Functionally verified with Calico: gateway HTTPS returned HTTP 200; a non-gateway pod resolved DNS but its external HTTPS request timed out. Screenshot still needs to be captured. |
 | S12 | `12-profile.png` | Student profile shows the skills, time, team, resources, and goal used for feasibility. | Captured and checked. |

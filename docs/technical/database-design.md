@@ -122,12 +122,14 @@ deleting a card cascades to its sources and chunks.
 
 ## Cache and trace storage
 
-`src/server/cache/cache.ts` defines a process-local `Map` TTL cache. It does not
-connect to Redis and is lost on restart. Current key families:
+`src/server/cache/cache.ts` defines a process-local `Map` TTL cache.
+`src/server/cache/sharedCache.ts` uses Redis for M5 outbound-response cache
+entries when `REDIS_URL` is configured; without Redis those entries use the
+local TTL map. Other key families remain process-local and are lost on restart:
 
 - `retrieval:<md5>` — M6 query + filters (10-minute TTL).
 - `tool:<sha256>` — normalized URL response (60-minute TTL for successful
-  responses).
+  responses; Redis-backed when configured).
 - `verdict:<idea>:v<version>:<profile-hash>:<rubric-version>` — constructed for
   verdict entries; cache defaults to 15 minutes.
 

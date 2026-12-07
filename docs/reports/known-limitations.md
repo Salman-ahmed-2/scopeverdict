@@ -34,8 +34,9 @@ production-grade.
    configure a Postgres adapter. PostgreSQL resources from the earlier
    deployment experiment may remain in an existing cluster, but are no longer
    part of the active manifests and are not connected to the application.
-8. **Cache is process-local.** `REDIS_URL` is unused by application code;
-   cache contents and rate counters reset on restart.
+8. **Most cache state is process-local.** `REDIS_URL` enables shared M5
+   outbound-response caching, but other cache keys and rate counters remain
+   process-local and reset on restart.
 9. **Session secret must be stable.** If `SESSION_SECRET` is omitted, a random
    in-memory key is generated at startup and existing tokens become invalid
    after a restart.
@@ -66,17 +67,19 @@ production-grade.
     committed lockfile is present, and CI uses `npm ci --legacy-peer-deps` for
     reproducible installs. Revisit the Vite/esbuild ranges and remove the
     compatibility flag when the dependency graph is fully aligned.
-16. **Container/service split is incomplete.** Module Dockerfiles invoke
-    library files that do not expose the HTTP interfaces expected of services.
-    Gateway code does not call the separately declared services.
-17. **Compose Redis is unused.** The Redis container is started but no Redis
-    client is configured in the app.
-18. **Kubernetes is only verified for the single gateway.** Its local
-    Docker Desktop gateway rollout and health endpoints were checked, and
-    Calico policy enforcement was verified for gateway HTTPS and a denied
-    non-gateway HTTPS request. Per-module services, Postgres/Redis wiring,
-    secrets, ingress/TLS, rollback, and migration of unrelated pre-existing
-    pods remain incomplete or unverified.
+16. **Gateway decomposition is partial.** M3, M5, M6, M11, and M13 now have
+    internal HTTP entry points, but the gateway still invokes M3, M5, M6, and
+    M13 in-process. M3 run state is process-local, so its independent API is
+    not a replacement for the gateway workflow.
+17. **Redis has a narrow role.** Compose and Kubernetes Redis support M5
+    outbound-response caching only; most cache keys and rate counters remain
+    local.
+18. **The expanded Kubernetes topology needs rollout verification.** The
+    manifests define seven application workloads, but the live cluster last
+    verified only gateway, M11 verdict, and Redis. New images, service-to-
+    service calls, rollback across all workloads, PostgreSQL persistence,
+    ingress/TLS, and migration of unrelated pre-existing pods remain
+    incomplete or unverified.
 19. **CI coverage is structural.** Image builds, YAML parsing, and unit tests
     do not constitute a cluster integration, penetration, load, or browser
     end-to-end test.
