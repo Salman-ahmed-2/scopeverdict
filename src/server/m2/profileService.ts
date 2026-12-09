@@ -9,29 +9,30 @@ import type {
   VerdictResult,
 } from '../schemas/contracts';
 
-export function getProfile(userId: string): StudentProfile & { profile_hash: string } {
+export async function getProfile(
+  userId: string
+): Promise<StudentProfile & { profile_hash: string }> {
   const db = getDb();
-  const row = db
-    .prepare(
+  const row = (
+    await db.query<{
+      user_id: string;
+      skills: string;
+      hours_per_week: number;
+      weeks_available: number;
+      team_size: number;
+      compute: ComputeType;
+      goal: GoalType;
+      interests: string;
+      profile_hash: string;
+    }>(
       `SELECT user_id, skills, hours_per_week, weeks_available, team_size, compute, goal, interests, profile_hash
-       FROM profiles WHERE user_id = ?`
+       FROM profiles WHERE user_id = ?`,
+      [userId]
     )
-    .get(userId) as
-    | {
-        user_id: string;
-        skills: string;
-        hours_per_week: number;
-        weeks_available: number;
-        team_size: number;
-        compute: ComputeType;
-        goal: GoalType;
-        interests: string;
-        profile_hash: string;
-      }
-    | undefined;
+  ).rows[0];
 
   if (!row) {
-    const def = createDefaultProfile(userId);
+    const def = await createDefaultProfile(userId);
     return { ...def, profile_hash: computeProfileHash(def) };
   }
 
@@ -48,16 +49,16 @@ export function getProfile(userId: string): StudentProfile & { profile_hash: str
   };
 }
 
-export function updateProfile(
+export async function updateProfile(
   userId: string,
   next: Omit<StudentProfile, 'user_id'>
-): StudentProfile & { profile_hash: string } {
+): Promise<StudentProfile & { profile_hash: string }> {
   const db = getDb();
   const full: StudentProfile = { user_id: userId, ...next };
   const profileHash = computeProfileHash(full);
   const now = new Date().toISOString();
 
-  db.prepare(
+  await db.query(
     `INSERT INTO profiles (user_id, skills, hours_per_week, weeks_available, team_size, compute, goal, interests, profile_hash, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id) DO UPDATE SET
@@ -69,18 +70,19 @@ export function updateProfile(
        goal = excluded.goal,
        interests = excluded.interests,
        profile_hash = excluded.profile_hash,
-       updated_at = excluded.updated_at`
-  ).run(
-    userId,
-    JSON.stringify(full.skills),
-    full.hours_per_week,
-    full.weeks_available,
-    full.team_size,
-    full.compute,
-    full.goal,
-    JSON.stringify(full.interests),
-    profileHash,
-    now
+       updated_at = excluded.updated_at`,
+    [
+      userId,
+      JSON.stringify(full.skills),
+      full.hours_per_week,
+      full.weeks_available,
+      full.team_size,
+      full.compute,
+      full.goal,
+      JSON.stringify(full.interests),
+      profileHash,
+      now,
+    ]
   );
 
   return { ...full, profile_hash: profileHash };
@@ -101,35 +103,37 @@ export interface StoredIdeaPayload {
   evidenceItems: unknown[];
 }
 
-export function saveNewIdeaVersion(
+export async function saveNewIdeaVersion(
   userId: string,
   source: 'own' | 'generated',
   ideaPayload: StoredIdeaPayload,
   verdict: VerdictResult,
   existingIdeaId?: string
-): { ideaId: string; version: number; versionId: string; verdict: VerdictResult } {
+): Promise<{ ideaId: string; version: number; versionId: string; verdict: VerdictResult }> {
   const db = getDb();
   const now = new Date().toISOString();
   const ideaId = existingIdeaId || `idea_${crypto.randomUUID().slice(0, 8)}`;
 
-  db.exec('BEGIN');
-  try {
+  return db.transaction(async () => {
     let nextVersion = 1;
     if (existingIdeaId) {
-      const ownedIdea = db
-        .prepare('SELECT id FROM ideas WHERE id = ? AND user_id = ?')
-        .get(existingIdeaId, userId) as { id: string } | undefined;
+      const ownedIdea = (await db.query<{ id: string }>(
+        'SELECT id FROM ideas WHERE id = ? AND user_id = ?',
+        [existingIdeaId, userId]
+      )).rows[0];
       if (!ownedIdea) {
         throw new Error('Idea not found or not owned by the authenticated user.');
       }
-      const maxRow = db
-        .prepare('SELECT COALESCE(MAX(version), 0) AS max_v FROM idea_versions WHERE idea_id = ?')
-        .get(existingIdeaId) as { max_v: number };
+      const maxRow = (await db.query<{ max_v: number }>(
+        'SELECT COALESCE(MAX(version), 0) AS max_v FROM idea_versions WHERE idea_id = ?',
+        [existingIdeaId]
+      )).rows[0];
       nextVersion = (maxRow?.max_v || 0) + 1;
     } else {
-      db.prepare(
-        'INSERT INTO ideas (id, user_id, title, source, created_at) VALUES (?, ?, ?, ?, ?)'
-      ).run(ideaId, userId, ideaPayload.title, source, now);
+      await db.query(
+        'INSERT INTO ideas (id, user_id, title, source, created_at) VALUES (?, ?, ?, ?, ?)',
+        [ideaId, userId, ideaPayload.title, source, now]
+      );
     }
 
     const versionId = `ver_${crypto.randomUUID().slice(0, 8)}`;
@@ -139,51 +143,48 @@ export function saveNewIdeaVersion(
       version: nextVersion,
     };
 
-    db.prepare(
+    await db.query(
       'INSERT INTO idea_versions (id, idea_id, version, text_json, created_at) VALUES (?, ?, ?, ?, ?)'
-    ).run(versionId, ideaId, nextVersion, JSON.stringify(ideaPayload), now);
+    , [versionId, ideaId, nextVersion, JSON.stringify(ideaPayload), now]);
 
     const verdictId = `vrd_${crypto.randomUUID().slice(0, 8)}`;
-    db.prepare(
+    await db.query(
       `INSERT INTO verdicts (id, version_id, run_id, verdict, stability, score, confidence, payload_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      verdictId,
-      versionId,
-      finalizedVerdict.run_id,
-      finalizedVerdict.verdict,
-      finalizedVerdict.stability,
-      finalizedVerdict.score,
-      finalizedVerdict.confidence,
-      JSON.stringify(finalizedVerdict),
-      now
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        verdictId,
+        versionId,
+        finalizedVerdict.run_id,
+        finalizedVerdict.verdict,
+        finalizedVerdict.stability,
+        finalizedVerdict.score,
+        finalizedVerdict.confidence,
+        JSON.stringify(finalizedVerdict),
+        now,
+      ]
     );
 
-    const insertDim = db.prepare(
-      `INSERT INTO dimension_scores (id, verdict_id, dimension, score, confidence, evidence_json, reason)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    );
     for (const ds of finalizedVerdict.scores) {
-      insertDim.run(
-        `ds_${crypto.randomUUID().slice(0, 8)}`,
-        verdictId,
-        ds.dimension,
-        ds.score,
-        ds.confidence,
-        JSON.stringify(ds.evidence_ids),
-        ds.reason
+      await db.query(
+        `INSERT INTO dimension_scores (id, verdict_id, dimension, score, confidence, evidence_json, reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          `ds_${crypto.randomUUID().slice(0, 8)}`,
+          verdictId,
+          ds.dimension,
+          ds.score,
+          ds.confidence,
+          JSON.stringify(ds.evidence_ids),
+          ds.reason,
+        ]
       );
     }
 
-    db.exec('COMMIT');
     return { ideaId, version: nextVersion, versionId, verdict: finalizedVerdict };
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
+  });
 }
 
-export function listUserIdeas(userId: string): Array<{
+export async function listUserIdeas(userId: string): Promise<Array<{
   idea_id: string;
   title: string;
   source: string;
@@ -191,10 +192,18 @@ export function listUserIdeas(userId: string): Array<{
   latest_version: number;
   verdict: VerdictResult;
   idea_data: StoredIdeaPayload;
-}> {
+}>> {
   const db = getDb();
-  const rows = db
-    .prepare(
+  const rows = (
+    await db.query<{
+      idea_id: string;
+      title: string;
+      source: string;
+      created_at: string;
+      latest_version: number;
+      text_json: string;
+      payload_json: string;
+    }>(
       `SELECT i.id AS idea_id, i.title, i.source, i.created_at,
               iv.version AS latest_version, iv.text_json, v.payload_json
        FROM ideas i
@@ -202,17 +211,10 @@ export function listUserIdeas(userId: string): Array<{
        JOIN verdicts v ON v.version_id = iv.id
        WHERE i.user_id = ?
          AND iv.version = (SELECT MAX(iv2.version) FROM idea_versions iv2 WHERE iv2.idea_id = i.id)
-       ORDER BY i.created_at DESC, iv.version DESC`
+       ORDER BY i.created_at DESC, iv.version DESC`,
+      [userId]
     )
-    .all(userId) as Array<{
-    idea_id: string;
-    title: string;
-    source: string;
-    created_at: string;
-    latest_version: number;
-    text_json: string;
-    payload_json: string;
-  }>;
+  ).rows;
 
   return rows.map((r) => ({
     idea_id: r.idea_id,
@@ -225,10 +227,10 @@ export function listUserIdeas(userId: string): Array<{
   }));
 }
 
-export function getIdeaWithVersions(
+export async function getIdeaWithVersions(
   userId: string,
   ideaId: string
-): {
+): Promise<{
   idea: { id: string; title: string; source: string; created_at: string };
   versions: Array<{
     version: number;
@@ -236,29 +238,34 @@ export function getIdeaWithVersions(
     idea_data: StoredIdeaPayload;
     verdict: VerdictResult;
   }>;
-} | null {
+} | null> {
   const db = getDb();
-  const idea = db
-    .prepare('SELECT id, title, source, created_at FROM ideas WHERE id = ? AND user_id = ?')
-    .get(ideaId, userId) as
-    | { id: string; title: string; source: string; created_at: string }
-    | undefined;
+  const idea = (await db.query<{
+    id: string;
+    title: string;
+    source: string;
+    created_at: string;
+  }>(
+    'SELECT id, title, source, created_at FROM ideas WHERE id = ? AND user_id = ?',
+    [ideaId, userId]
+  )).rows[0];
   if (!idea) return null;
 
-  const rows = db
-    .prepare(
+  const rows = (
+    await db.query<{
+      version: number;
+      created_at: string;
+      text_json: string;
+      payload_json: string;
+    }>(
       `SELECT iv.version, iv.created_at, iv.text_json, v.payload_json
        FROM idea_versions iv
        JOIN verdicts v ON v.version_id = iv.id
        WHERE iv.idea_id = ?
-       ORDER BY iv.version DESC`
+       ORDER BY iv.version DESC`,
+      [ideaId]
     )
-    .all(ideaId) as Array<{
-    version: number;
-    created_at: string;
-    text_json: string;
-    payload_json: string;
-  }>;
+  ).rows;
 
   return {
     idea,

@@ -1,4 +1,18 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-scopeverdict}
+      POSTGRES_USER: ${POSTGRES_USER:-scopeverdict}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-scopeverdict_dev_password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   redis:
     image: redis:7-alpine
     healthcheck:
@@ -31,15 +45,17 @@ services:
       NODE_ENV: production
       VERDICT_SERVICE_URL: http://verdict:8006
       SERVICE_AUTH_TOKEN: ${SERVICE_AUTH_TOKEN:-local-dev-internal-token}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-scopeverdict}:${POSTGRES_PASSWORD:-scopeverdict_dev_password}@postgres:5432/${POSTGRES_DB:-scopeverdict}
       REDIS_URL: redis://redis:6379
       SESSION_SECRET: ${SESSION_SECRET:-docker_dev_change_me}
       BUDGET_DEFAULT_USD: ${BUDGET_DEFAULT_USD:-0.15}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
     volumes:
-      - gateway_data:/app/data
       - gateway_traces:/app/traces
     depends_on:
+      postgres:
+        condition: service_healthy
       redis:
         condition: service_healthy
       verdict:
@@ -51,5 +67,5 @@ services:
       retries: 5
 
 volumes:
-  gateway_data:
+  postgres_data:
   gateway_traces:

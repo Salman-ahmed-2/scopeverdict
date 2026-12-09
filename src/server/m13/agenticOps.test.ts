@@ -45,9 +45,9 @@ test('M13 Trace JSONL append and deterministic replay work offline', () => {
   assert.equal(replay.deterministic_verdict_verified, true);
 });
 
-test('M13 trace ownership rejects other users', () => {
+test('M13 trace ownership rejects other users', async () => {
   const runId = 'run_unit_owner_check';
-  upsertTraceIndex({
+  await upsertTraceIndex({
     run_id: runId,
     user_id: 'u_owner',
     workflow: 'validate',
@@ -56,9 +56,9 @@ test('M13 trace ownership rejects other users', () => {
     status: 'completed',
   });
 
-  assert.equal(traceBelongsToUser(runId, 'u_owner'), true);
-  assert.equal(traceBelongsToUser(runId, 'u_other'), false);
-  assert.equal(traceBelongsToUser('../outside', 'u_owner'), false);
+  assert.equal(await traceBelongsToUser(runId, 'u_owner'), true);
+  assert.equal(await traceBelongsToUser(runId, 'u_other'), false);
+  assert.equal(await traceBelongsToUser('../outside', 'u_owner'), false);
 
-  getDb().prepare('DELETE FROM traces_index WHERE run_id = ?').run(runId);
+  await getDb().query('DELETE FROM traces_index WHERE run_id = ?', [runId]);
 });

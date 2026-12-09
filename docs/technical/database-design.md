@@ -2,16 +2,18 @@
 
 ## Database used by the running application
 
-The backend opens a synchronous SQLite database through Node's built-in
-`node:sqlite` API. By default, `src/server/db/database.ts` resolves the file to
-`<process.cwd()>/data/scopeverdict.db`, creates its parent directory, enables
-WAL and foreign keys, and executes `migrations/001_initial.sql`.
+`src/server/db/database.ts` selects PostgreSQL when `DATABASE_URL` is set and
+otherwise uses Node's built-in `node:sqlite` API. SQLite defaults to
+`<process.cwd()>/data/scopeverdict.db`; `SCOPEVERDICT_DB_PATH` can override it.
+The PostgreSQL adapter uses a `pg` connection pool. Both adapters run numbered
+SQL files from `migrations/` once and record them in `schema_migrations`.
+SQLite enables WAL and foreign keys; PostgreSQL uses pooled connections and
+pins a client for each transaction.
 
-The process caches one `DatabaseSync` connection. No `DATABASE_URL` selection,
-Postgres client, connection pool, schema-version table, or runtime migration
-framework is present. The SQL migration file is the schema used at startup;
-the current app's Postgres compatibility is not established by that filename
-or by the Compose/Kubernetes manifests.
+The schema migrations use SQL types and statements supported by both backends.
+PostgreSQL is configured by Compose and Kubernetes, but a live PostgreSQL
+integration run has not yet verified deployment startup and application flows.
+Setting `DATABASE_URL` does not import data from an existing SQLite file.
 
 ## Entity relationships
 
@@ -100,20 +102,18 @@ the current application flows.
 | `ingestion_runs` | Ingestion source label, added/dropped counts, and timestamp. |
 
 Most IDs are short prefixed random identifiers created by application code.
-Primary keys and unique email are the only schema-level uniqueness constraints
-of note; there are no secondary indexes in the initial SQL script.
+Primary keys and unique email are the schema-level uniqueness constraints.
+`002_indexes.sql` adds secondary indexes for ownership, version, verdict,
+retrieval, niche-stat, and trace-index lookups.
 
 ## Version and transaction behavior
 
-`saveNewIdeaVersion()` inserts a new idea when needed, writes `idea_versions`,
-stores a full serialized verdict, and inserts one dimension row per score.
-It computes a version number by selecting the maximum existing version. These
-operations are not wrapped together in an explicit transaction, so an
-interrupted write could leave partial related rows.
-
-`ingestCards()` uses a SQLite transaction for each batch, de-duplicates against
-both card ID and URL, records an ingestion-run row, and invalidates the
-in-memory retrieval index after commit. Its dedupe query is not enforced by a
+Idea/version/verdict/dimension-score writes and knowledge-base ingestion use
+database transactions. The adapters expose a shared async query and transaction
+interface. PostgreSQL placeholders are translated from `?` to numbered
+parameters; SQLite query calls remain local and synchronous underneath that
+async interface. Ingestion de-duplicates against card ID and URL and invalidates
+the retrieval cache after commit; its URL de-duplication is not enforced by a
 unique index.
 
 Foreign-key cascades are enabled in the connection. Deleting a user cascades
@@ -122,16 +122,18 @@ deleting a card cascades to its sources and chunks.
 
 ## Cache and trace storage
 
-`src/server/cache/cache.ts` defines a process-local `Map` TTL cache.
-`src/server/cache/sharedCache.ts` uses Redis for M5 outbound-response cache
-entries when `REDIS_URL` is configured; without Redis those entries use the
-local TTL map. Other key families remain process-local and are lost on restart:
+`src/server/cache/cache.ts` defines a process-local TTL cache.
+`src/server/cache/sharedCache.ts` uses Redis when `REDIS_URL` is configured;
+without Redis, these shared-cache call paths use the local TTL map:
 
 - `retrieval:<md5>` — M6 query + filters (10-minute TTL).
 - `tool:<sha256>` — normalized URL response (60-minute TTL for successful
   responses; Redis-backed when configured).
 - `verdict:<idea>:v<version>:<profile-hash>:<rubric-version>` — constructed for
-  verdict entries; cache defaults to 15 minutes.
+  verdict entries (15-minute TTL).
+
+Other cache keys, rate counters, and active run objects remain process-local
+and are lost on restart.
 
 M13 writes full trace records to `traces/<run_id>.jsonl` and run summaries to
 `traces_index`. `readRunTrace()` reads a local file; it does not reconstruct
@@ -139,12 +141,13 @@ active workflow state.
 
 ## Backup, reset, and portability
 
-The live database can be backed up with a SQLite-aware backup procedure that
-accounts for WAL mode; copying only the main file while the process is active
-may omit recent writes. Keep the matching trace files if audit history is
-needed. Avoid committing user data or credentials in SQLite/WAL files.
+Use the database engine's backup procedure for the selected backend. For
+SQLite, account for WAL mode; copying only the main file while the process is
+active may omit recent writes. For PostgreSQL, back up the database and retain
+the matching trace files when audit history is needed. Avoid committing user
+data or credentials in database files.
 
-No automatic data migration, backup job, or supported Postgres export path is
-implemented. Schema changes should be coordinated with the startup migration
-script and tested against a disposable database before updating a local
-workspace database.
+There is no automatic SQLite-to-PostgreSQL data migration or configured backup
+job. Schema changes should be coordinated with the versioned migration files
+and tested against disposable SQLite and PostgreSQL databases before updating
+an existing workspace or deployment.

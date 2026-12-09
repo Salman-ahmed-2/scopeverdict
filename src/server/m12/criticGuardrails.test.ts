@@ -15,7 +15,7 @@ const profile: StudentProfile = {
   interests: ['devtools'],
 };
 
-test('M12 Critic rejects unsupported objections and accepts evidence-backed objections', () => {
+test('M12 Critic rejects unsupported objections and accepts evidence-backed objections', async () => {
   const evidence: EvidenceItem[] = [
     {
       evidence_id: 'card_anc_02_0#c0',
@@ -28,7 +28,7 @@ test('M12 Critic rejects unsupported objections and accepts evidence-backed obje
     },
   ];
 
-  const unsupported = evaluateSkepticChallenge(
+  const unsupported = await evaluateSkepticChallenge(
     'competition',
     'Unrelated fabricated claim with zero citations.',
     ['nonexistent_card#c99'],
@@ -36,7 +36,7 @@ test('M12 Critic rejects unsupported objections and accepts evidence-backed obje
   );
   assert.equal(unsupported.accepted, false);
 
-  const supported = evaluateSkepticChallenge(
+  const supported = await evaluateSkepticChallenge(
     'demand_pain',
     'Existing threads already note slow SQL queries.',
     ['card_anc_02_0#c0'],

@@ -59,9 +59,10 @@ commands use `--legacy-peer-deps`. See the
 [known limitations](docs/reports/known-limitations.md).
 
 Open <http://localhost:3000>. Choose **Continue as Demo Student** or register an
-account. The demo route creates/loads a local demo account and sample ideas.
-SQLite data is stored in `data/scopeverdict.db`; generated traces are written
-under `traces/`.
+account. The demo route creates/loads a demo account and sample ideas. Local development
+without `DATABASE_URL` stores SQLite data in `data/scopeverdict.db`; generated
+traces are written under `traces/`. `docker compose up --build` uses persistent
+PostgreSQL and Redis services.
 
 Most workflows run locally without credentials. Copy `.env.example` to `.env`
 only when you want to configure optional integrations:
@@ -74,8 +75,9 @@ only when you want to configure optional integrations:
 | `GEMINI_API_KEY` | Hosted Gemini scoring fallback | Optional. A key is required for hosted scoring; do not commit it. |
 | `SCORER_URL` | Optional `/score` endpoint | The scorer client validates the response and falls through to its local/hosted path when unavailable. |
 | `GITHUB_TOKEN` | Higher GitHub API rate limits | Optional; used by GitHub scout requests. |
-| `DATABASE_URL` | Reserved PostgreSQL setting | The application still uses SQLite; PostgreSQL persistence is not implemented. |
-| `REDIS_URL` | Optional shared cache URL | When set, M5 outbound HTTP response caching uses Redis; other cache keys remain process-local. |
+| `DATABASE_URL` | PostgreSQL connection string | When set, the async PostgreSQL adapter is selected and applies versioned SQL migrations. Leave empty for local SQLite. |
+| `REDIS_URL` | Optional shared cache URL | When set, M5 response and knowledge-base retrieval caches and verdict entries use Redis with TTLs; other runtime caches remain process-local. |
+| `SCOPEVERDICT_DB_PATH` | SQLite database path | Optional local/test override; `:memory:` creates an isolated in-memory database. |
 | `PRODUCT_HUNT_TOKEN`, `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, `APP_URL` | Reserved integration settings | These are listed in the example environment, but are not used by the current application paths. |
 
 Never put secrets in frontend code, checked-in environment files, or sample
@@ -120,7 +122,7 @@ npx --yes tsx --test src/server/m13/agenticOps.test.ts
 | `src/server/m9/`–`m12/` | Dimension scoring, deterministic verdicts, and guardrails. |
 | `src/server/m13/` | Trace files, operations metrics, replay, drift, and evaluation harness. |
 | `src/server/db/`, `src/server/cache/`, `src/server/schemas/` | SQLite initialization, in-process TTL cache, and shared contracts. |
-| `migrations/001_initial.sql` | Relational schema script. The application currently opens SQLite directly; no Postgres adapter is wired. |
+| `migrations/` | Versioned relational schema files applied to PostgreSQL or the local SQLite fallback. |
 | `config/`, `rubrics/`, `prompts/` | Verdict thresholds/weights, scoring anchors, and prompt registry metadata. |
 | `eval/`, `src/server/**/*.test.ts` | Retrieval queries, labelled evaluation data, benchmark metadata, and tests. |
 | `jobs/finetune/` | Dataset generation, training, and a small scorer HTTP service example. |

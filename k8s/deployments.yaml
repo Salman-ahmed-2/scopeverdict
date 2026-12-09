@@ -20,6 +20,91 @@ spec:
     requests:
       storage: 1Gi
 ---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: idea-validator
+spec:
+  clusterIP: None
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: idea-validator
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: scopeverdict-postgres
+                  key: database
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: scopeverdict-postgres
+                  key: username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: scopeverdict-postgres
+                  key: password
+          volumeMounts:
+            - name: postgres-data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 1Gi
+  volumeClaimTemplates:
+    - metadata:
+        name: postgres-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 8Gi
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -55,6 +140,11 @@ spec:
             - configMapRef:
                 name: verdict-config
           env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: scopeverdict-postgres
+                  key: url
             - name: VERDICT_SERVICE_URL
               value: http://verdict:8006
             - name: REDIS_URL
@@ -140,6 +230,11 @@ spec:
           env:
             - name: PORT
               value: "8001"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: scopeverdict-postgres
+                  key: url
             - name: VERDICT_SERVICE_URL
               value: http://verdict:8006
             - name: SCORER_URL
@@ -291,6 +386,13 @@ spec:
           env:
             - name: PORT
               value: "8003"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: scopeverdict-postgres
+                  key: url
+            - name: REDIS_URL
+              value: redis://redis:6379
             - name: SERVICE_AUTH_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -486,6 +588,11 @@ spec:
           env:
             - name: PORT
               value: "8007"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: scopeverdict-postgres
+                  key: url
             - name: SERVICE_AUTH_TOKEN
               valueFrom:
                 secretKeyRef:

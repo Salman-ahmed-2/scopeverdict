@@ -1,6 +1,6 @@
 # Implementation Status
 
-**Reviewed:** 2026-12-06
+**Reviewed:** 2026-12-09
 **Scope:** Source-backed review of the current repository, not a production
 readiness certification.
 
@@ -16,7 +16,7 @@ runtime, and PostgreSQL persistence are not verified implementations.
 | Area | Status | Source evidence and boundary |
 |---|---|---|
 | M1 UI/API | **Implemented in local app** | `server.ts`, `src/App.tsx`, `src/components/`; single Express process with Vite or static assets. |
-| M2 auth/profile/ideas | **Implemented for SQLite prototype** | `src/server/m2/`; signed tokens and profile/idea persistence. No auth lifecycle features expected of production services. |
+| M2 auth/profile/ideas | **Implemented with SQLite fallback and PostgreSQL adapter** | `src/server/m2/`, `src/server/db/database.ts`; signed tokens and profile/idea persistence. PostgreSQL runtime integration is not yet verified. No auth lifecycle features expected of production services. |
 | M3 workflows | **Implemented in process** | `src/server/m3/orchestrator.ts`; run object and SSE events live in a module-level Map. |
 | M4 scouts | **Partial** | `src/server/m4/scouts.ts`; live Hacker News, GitHub, and Stack Exchange (Stack Overflow API) requests through M5, with offline fallback; no live YC path. |
 | M5 fetch boundary | **Partial** | `src/server/m5/toolLayer.ts`; URL allow-list, private-host checks, redirect-hop revalidation (maximum three hops), and pattern sanitizer; no DNS pinning or robots policy. |
@@ -28,7 +28,7 @@ runtime, and PostgreSQL persistence are not verified implementations.
 | M11 verdict engine | **Local and standalone HTTP service paths tested** | `src/server/m11/verdictEngine.ts`, `src/server/m11/verdictServiceClient.ts`, `services/verdict/server.ts`; deterministic engine exposed through authenticated HTTP when configured. |
 | M12 guardrails | **Implemented as narrow heuristics** | `src/server/m12/criticGuardrails.ts`; regex sanitization, cited-ID checks, text overlap, and budget comparison. |
 | M13 operations | **Implemented for local process/files** | `src/server/m13/agenticOps.ts`; JSONL traces, SQL summaries, offline trace replay, metrics, and evaluation harness. |
-| M14 delivery assets | **Gateway + M11 service deployed; partial shared cache** | Compose and Kubernetes include the authenticated M11 service and Redis; M5 response caching can use Redis. A live Kubernetes Discover workflow was tested. PostgreSQL persistence, remaining module services, and rollback remain unverified or incomplete. |
+| M14 delivery assets | **Gateway + M11 service deployed; configured PostgreSQL and shared cache** | Compose and Kubernetes configure PostgreSQL and Redis; Redis-backed M5 response, M6 retrieval, and verdict cache paths use TTLs. A live Kubernetes Discover workflow was tested before PostgreSQL wiring. PostgreSQL deployment/integration, remaining module services, and rollback remain unverified or incomplete. |
 
 ## Validation performed on 2026-12-06
 
@@ -59,7 +59,22 @@ The M11 verdict service is deployed as
 `localhost:5000/scopeverdict-gateway:20261206-redis` and the internal service
 token. Redis runs as an ephemeral Kubernetes cache. A Discover run through
 the Kubernetes gateway completed with three survivors, exercising the
-gateway-to-verdict HTTP call. PostgreSQL remains unconnected.
+gateway-to-verdict HTTP call. PostgreSQL was not connected during that
+deployment verification; the new adapter and manifests still require a live
+integration run.
+
+## Persistence changes verified on 2026-12-09
+
+| Command/check | Result |
+|---|---|
+| `npm run lint` | Passed (`tsc --noEmit`). |
+| `npm test` | Passed: 21 tests, 0 failures, using in-memory SQLite and a temporary trace directory. |
+| `npm run build` | Passed; Vite production bundle completed. |
+| Kubernetes YAML parsing | Passed for all `k8s/*.yaml` manifests. |
+
+These checks do not replace live PostgreSQL migration/transaction tests or a
+Redis connection, TTL, and invalidation integration test. Existing SQLite
+records are not copied automatically when switching to PostgreSQL.
 
 ## Source-of-truth documents
 
