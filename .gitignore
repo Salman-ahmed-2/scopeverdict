@@ -2,9 +2,12 @@ node_modules/
 build/
 dist/
 coverage/
+.venv-scorer/
 .DS_Store
 *.log
 .env*
 !.env.example
 data/*.db-shm
 data/*.db-wal
+model/scorer-lora-m10/
+model/scorer-lora-m10.zip

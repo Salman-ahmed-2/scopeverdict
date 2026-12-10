@@ -29,12 +29,17 @@ TypeScript server in production mode and expects that build output.
   checks and a shared internal authentication token.
 - A `tools` service built from `services/tools/Dockerfile`, with health checks,
   Redis-backed M5 caches, and the shared internal authentication token.
+- A `scorer` service built from `services/scorer/Dockerfile`, with the local
+  adapter directory mounted read-only and the Qwen base model downloaded at
+  startup. The gateway calls it through `SCORER_URL`.
 - A `gateway` image built from `services/gateway/Dockerfile`, published on
-  host port 3000 and configured to call the verdict and tools services.
+  host port 3000 and configured to call the verdict, tools, and scorer
+  services.
 - A named volume for PostgreSQL and a named volume for legacy gateway traces.
 
-The gateway receives `DATABASE_URL` and `REDIS_URL` from Compose and waits for
-its database, cache, verdict, and tools dependencies to be healthy. PostgreSQL
+The gateway receives `DATABASE_URL`, `REDIS_URL`, and `SCORER_URL` from Compose
+and waits for its database, cache, verdict, and tools dependencies to be
+healthy; it starts while the scorer loads the base model. PostgreSQL
 stores application records and PostgreSQL-backed M3 jobs; M5 responses and
 robots policies, M6 retrieval results, and verdict cache entries use Redis
 with TTLs. Other cache keys remain process-local.
@@ -47,8 +52,11 @@ internal bearer token. The M6 and M13 services use the configured PostgreSQL
 database in Kubernetes; legacy M13 JSONL files remain readable from persistent
 storage. The gateway routes M4 fetches through M5 when `TOOLS_SERVICE_URL` is configured.
 M3, M6, and M13 APIs remain separately callable but are not wired into the
-gateway workflow. The M10 FastAPI scorer is an example that returns a fixed
-score and does not load trained weights.
+gateway workflow. The M10 FastAPI scorer loads a QLoRA adapter when its adapter
+directory is mounted and the base model can be downloaded from Hugging Face.
+The Kubernetes example does not provision or mount the adapter artifact, so
+that deployment is not ready to serve the fine-tuned model without additional
+runtime configuration.
 
 Node runtime image stages install npm 12.2.3 because the npm bundled in the
 Node 22 Alpine base image contains a critical vulnerable `cross-spawn` release.
