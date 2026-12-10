@@ -57,6 +57,9 @@ in the training set.
 python3 jobs/finetune/build_dataset.py --input /path/to/reviewed-labels.jsonl
 ```
 
+For the row schema, annotation requirements, dimension-specific guidance, and
+split rules, see the [M10 scorer labeling guide](../../jobs/finetune/LABELING_GUIDE.md).
+
 ## Active verdict configuration
 
 `config/verdict-rules.json` is the configuration loaded by M11:

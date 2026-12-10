@@ -12,8 +12,11 @@ pins a client for each transaction.
 
 The schema migrations use SQL types and statements supported by both backends.
 PostgreSQL is configured by Compose and Kubernetes, but a live PostgreSQL
-integration run has not yet verified deployment startup and application flows.
-Setting `DATABASE_URL` does not import data from an existing SQLite file.
+integration test runs in CI against PostgreSQL 16, checking migrations,
+parameterized CRUD, foreign-key behavior, and transaction rollback. This does
+not verify production deployment, backup/restore, or import existing SQLite
+records; setting `DATABASE_URL` does not import data from an existing SQLite
+file.
 
 ## Entity relationships
 
@@ -21,6 +24,8 @@ Setting `DATABASE_URL` does not import data from an existing SQLite file.
 erDiagram
     users ||--|| profiles : owns
     users ||--o{ ideas : owns
+    users ||--o{ workflow_runs : starts
+    workflow_runs ||--o{ workflow_jobs : queues
     ideas ||--o{ idea_versions : has
     idea_versions ||--o{ verdicts : evaluated_as
     verdicts ||--o{ dimension_scores : contains
@@ -62,6 +67,20 @@ erDiagram
       TEXT verdict_id FK
       TEXT evidence_json
     }
+    workflow_runs {
+      TEXT run_id PK
+      TEXT user_id
+      TEXT workflow
+      TEXT status
+      TEXT state_json
+    }
+    workflow_jobs {
+      TEXT job_id PK
+      TEXT run_id
+      TEXT workflow
+      TEXT status
+      TEXT locked_until
+    }
     cards {
       TEXT id PK
       TEXT source
@@ -75,11 +94,14 @@ erDiagram
     }
 ```
 
-`approvals` and `traces_index` are linked to workflows by `run_id` values in
-application code; the schema does not declare a foreign key from either table
-to a run table. `card_sources` records platform, URL, and fetch time separately
-from the primary card. `conversations` exists in the schema but is not used by
-the current application flows.
+`approvals`, `traces_index`, and `workflow_jobs` are linked to workflows by
+`run_id` values in application code; the schema does not declare a foreign key
+from them to `workflow_runs`. `workflow_jobs` stores durable PostgreSQL queue
+payloads, leases, and outcomes; SQLite continues to execute in-process.
+`workflow_runs` persists snapshots and buffered events but does not reference
+`users` with a database foreign key. `card_sources` records platform, URL, and
+fetch time separately from the primary card. `conversations` exists in the
+schema but is not used by the current application flows.
 
 ## Table inventory
 
@@ -92,7 +114,10 @@ the current application flows.
 | `verdicts` | Version-linked decision label, stability, score, confidence, run ID, and complete verdict JSON payload. |
 | `dimension_scores` | Normalized score/confidence/evidence-ID/reason rows for each dimension in a verdict. |
 | `approvals` | User approval/decline decision, action, estimated cost, and timestamp. |
-| `traces_index` | Per-run workflow, user ID, summarized cost/latency/status, and timestamp. Detailed steps are separate JSONL files. |
+| `traces_index` | Per-run workflow, user ID, summarized cost/latency/status, and timestamp. Detailed steps are stored in `trace_records`. |
+| `trace_records` | Ordered full trace steps keyed by run ID and step ID; JSON payloads include workflow inputs/outputs and should be treated as sensitive. Legacy JSONL files are read only when no SQL trace rows exist. |
+| `workflow_runs` | Per-run status, resumable waiting context, result, trace steps, and buffered SSE event history as a JSON snapshot. Snapshots can contain user input and evidence text. |
+| `workflow_jobs` | PostgreSQL work queue with serialized inputs, claim state, lease token/deadline, attempt count, and failure reason. Expired work is failed, not automatically replayed. |
 | `conversations` | Idea-linked `turns_json` and update time; reserved in current code. |
 | `cards` | Knowledge-base record title, summary, problem, customer, niche, stage, source, URL, dates, and text. |
 | `card_sources` | Platform/URL/fetch-time provenance rows linked to a card. |
@@ -132,20 +157,27 @@ without Redis, these shared-cache call paths use the local TTL map:
 - `verdict:<idea>:v<version>:<profile-hash>:<rubric-version>` — constructed for
   verdict entries (15-minute TTL).
 
-Other cache keys, rate counters, and active run objects remain process-local
-and are lost on restart.
+When Redis is configured, M1 gateway IP and M5 per-domain sliding-window rate
+limits use atomic Redis scripts and are shared across processes; without Redis,
+they use local in-memory counters. Active workflow execution and SSE
+subscribers remain process-local. With PostgreSQL, workflow jobs are claimed
+by workers under row locks and leases, and SSE subscribers poll run snapshots
+for events from other processes. Expired jobs are marked failed rather than
+replayed; SQLite development still uses in-process execution and marks
+interrupted runs failed when next loaded.
+Snapshots may contain user-submitted idea text and retrieved evidence; apply
+the same access, backup, and retention protections as for the other user data.
 
-M13 writes full trace records to `traces/<run_id>.jsonl` and run summaries to
-`traces_index`. `readRunTrace()` reads a local file; it does not reconstruct
-active workflow state.
+M13 writes full trace records to `trace_records` and run summaries to
+`traces_index`. Legacy `traces/<run_id>.jsonl` files remain readable as a
+local-only fallback when a run has no SQL trace rows.
 
 ## Backup, reset, and portability
 
 Use the database engine's backup procedure for the selected backend. For
 SQLite, account for WAL mode; copying only the main file while the process is
-active may omit recent writes. For PostgreSQL, back up the database and retain
-the matching trace files when audit history is needed. Avoid committing user
-data or credentials in database files.
+active may omit recent writes. For PostgreSQL, back up the database, including
+`trace_records`. Avoid committing user data or credentials in database files.
 
 There is no automatic SQLite-to-PostgreSQL data migration or configured backup
 job. Schema changes should be coordinated with the versioned migration files

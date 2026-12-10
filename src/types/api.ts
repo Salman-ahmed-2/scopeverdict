@@ -146,7 +146,7 @@ export interface TraceRecord {
 export interface RunStatusResponse {
   runId: string;
   workflow: 'discover' | 'validate';
-  status: 'running' | 'awaiting_question' | 'awaiting_approval' | 'completed' | 'declined' | 'failed';
+  status: 'queued' | 'running' | 'awaiting_question' | 'awaiting_approval' | 'completed' | 'declined' | 'failed';
   spentUsd: number;
   budgetLimitUsd: number;
   steps: TraceRecord[];

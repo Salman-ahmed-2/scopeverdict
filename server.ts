@@ -7,6 +7,7 @@ import { createServer as createViteServer } from 'vite';
 import { getDb, initializeDatabase } from './src/server/db/database';
 import { verdictCacheKey } from './src/server/cache/cache';
 import {
+  checkSharedRateLimit,
   connectSharedCache,
   invalidateSharedCachePrefix,
   setSharedCache,
@@ -53,6 +54,7 @@ import {
   resolveRunApproval,
   startDiscoverRun,
   startValidateRun,
+  startWorkflowWorker,
   subscribeToRun,
 } from './src/server/m3/orchestrator';
 import {
@@ -79,7 +81,6 @@ function asyncRoute<T extends express.Request>(
 }
 
 // Rate limiter for M1 API Gateway
-const requestCounts = new Map<string, number[]>();
 function gatewayRateLimit(
   req: express.Request,
   res: express.Response,
@@ -89,16 +90,15 @@ function gatewayRateLimit(
     next();
     return;
   }
-  const key = req.ip || 'local';
-  const now = Date.now();
-  const recent = (requestCounts.get(key) || []).filter((t) => now - t < 60_000);
-  if (recent.length > 1000) {
-    res.status(429).json({ error: 'Rate limit exceeded. Please wait a moment.' });
-    return;
-  }
-  recent.push(now);
-  requestCounts.set(key, recent);
-  next();
+  void checkSharedRateLimit(`gateway:${req.ip || 'local'}`, 1001, 60_000)
+    .then((allowed) => {
+      if (!allowed) {
+        res.status(429).json({ error: 'Rate limit exceeded. Please wait a moment.' });
+        return;
+      }
+      next();
+    })
+    .catch(next);
 }
 
 async function seedDemoBaselineIdeas(): Promise<void> {
@@ -217,7 +217,7 @@ async function seedDemoBaselineIdeas(): Promise<void> {
     latency_ms: 420,
     status: 'completed',
   });
-  appendTraceRecord({
+  await appendTraceRecord({
     run_id: runId1,
     step_id: 1,
     parent_step: null,
@@ -348,6 +348,7 @@ async function startServer(): Promise<void> {
   await initializeDatabase();
   await ensureSeedKnowledgeBase();
   await seedDemoBaselineIdeas();
+  startWorkflowWorker();
 
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -440,8 +441,8 @@ async function startServer(): Promise<void> {
     res.status(202).json({ runId: run.runId, status: run.status });
   }));
 
-  app.get('/api/runs/:id', requireAuth, (req: AuthenticatedRequest, res) => {
-    const run = getRun(String(req.params.id));
+  app.get('/api/runs/:id', requireAuth, asyncRoute(async (req: AuthenticatedRequest, res) => {
+    const run = await getRun(String(req.params.id));
     if (!run || run.userId !== req.user!.id) {
       res.status(404).json({ error: 'Run not found.' });
       return;
@@ -459,19 +460,19 @@ async function startServer(): Promise<void> {
       validateResult: run.validateResult || null,
       error: run.error || null,
     });
-  });
+  }));
 
-  app.get('/api/runs/:id/events', requireAuth, (req: AuthenticatedRequest, res) => {
-    const run = getRun(String(req.params.id));
+  app.get('/api/runs/:id/events', requireAuth, asyncRoute(async (req: AuthenticatedRequest, res) => {
+    const run = await getRun(String(req.params.id));
     if (!run || run.userId !== req.user!.id) {
       res.status(404).json({ error: 'Run not found.' });
       return;
     }
-    subscribeToRun(run.runId, res);
-  });
+    await subscribeToRun(run.runId, res);
+  }));
 
-  app.post('/api/runs/:id/answer', requireAuth, (req: AuthenticatedRequest, res) => {
-    const run = getRun(String(req.params.id));
+  app.post('/api/runs/:id/answer', requireAuth, asyncRoute(async (req: AuthenticatedRequest, res) => {
+    const run = await getRun(String(req.params.id));
     if (!run || run.userId !== req.user!.id) {
       res.status(404).json({ error: 'Run not found.' });
       return;
@@ -481,16 +482,16 @@ async function startServer(): Promise<void> {
       res.status(400).json({ error: 'Answer cannot be empty.' });
       return;
     }
-    const ok = answerRunQuestion(run.runId, answer);
+    const ok = await answerRunQuestion(run.runId, answer);
     if (!ok) {
       res.status(409).json({ error: 'Run is not awaiting a clarifying question.' });
       return;
     }
     res.json({ ok: true, status: run.status });
-  });
+  }));
 
   app.post('/api/runs/:id/approve', requireAuth, asyncRoute(async (req: AuthenticatedRequest, res) => {
-    const run = getRun(String(req.params.id));
+    const run = await getRun(String(req.params.id));
     if (!run || run.userId !== req.user!.id) {
       res.status(404).json({ error: 'Run not found.' });
       return;
@@ -788,7 +789,8 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Trace not found.' });
       return;
     }
-    const steps = readRunTrace(runId);
+    const run = await getRun(runId);
+    const steps = run?.userId === req.user!.id ? run.steps : await readRunTrace(runId);
     res.json({ runId: req.params.runId, steps });
   }));
 
@@ -798,7 +800,11 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Trace not found.' });
       return;
     }
-    const result = replayRunFromTrace(runId);
+    const run = await getRun(runId);
+    const result = await replayRunFromTrace(
+      runId,
+      run?.userId === req.user!.id ? run.steps : undefined
+    );
     res.json(result);
   }));
 

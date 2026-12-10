@@ -53,7 +53,7 @@ export function createAgentOpsServiceApp(): express.Express {
         res.status(404).json({ error: 'Trace not found.' });
         return;
       }
-      res.json({ run_id: req.params.runId, steps: readRunTrace(req.params.runId) });
+      res.json({ run_id: req.params.runId, steps: await readRunTrace(req.params.runId) });
     } catch (error) {
       console.error('AgentOps trace request failed:', error);
       res.status(500).json({ error: 'AgentOps trace is unavailable.' });
