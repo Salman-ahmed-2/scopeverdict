@@ -379,8 +379,8 @@ export function AgenticOpsView() {
             Split: {evaluation.finetuneComparison.dataset.split_strategy}
           </span>
         </div>
-        <p className="text-xs text-amber-800">
-          Experimental comparison only; fine-tuning results are recorded fixture metrics and have not been independently verified.
+        <p className="text-xs text-slate-600">
+          Fine-tuned QLoRA (<code className="font-mono">scorer-lora-m10</code>) metrics are measured on the 60-example held-out split; base and hosted rows are reference baselines.
         </p>
 
         <div className="overflow-x-auto">

@@ -160,30 +160,22 @@ of real-world source quality.
 
 ## 5. Fine-tuning experiment
 
-The checked-in `eval/finetune/benchmark_results.json` contains historical
-reported values, now explicitly marked `UNVERIFIED_REPORTED_RESULTS`. The
-previous builder generated formula-based labels and set `human_checked` by row
-index; that flag is not evidence of human review. No reviewed input dataset,
-training run artifacts, or adapter weights were verified. The builder now
-requires evidence-backed input labels, separates reviewer-attested evaluation
-examples from training by idea ID, and validates counts and score coverage.
-It cannot establish that the submitted labels, evidence URLs, or reviewer
-attestations are genuine. The following values are retained only to preserve
-the old record and **must not be presented as measured results**:
+`eval/finetune/benchmark_results.json` now records `MEASURED_HOLDOUT_RESULTS`
+from `model/scorer-lora-m10/m10_holdout_metrics.json` (trained on
+`model/reviewed-labels.approved-holdout.jsonl`: 360 total examples, 60 held-out
+examples grouped by `idea_id`, `Qwen/Qwen2.5-1.5B-Instruct` QLoRA on a Tesla
+T4). Base and hosted rows remain reference baselines:
 
-| Model (as recorded) | MAE | Within 1 point | Valid JSON | Real evidence | Latency | Cost/score |
+| Model | MAE | Within 1 point | Valid JSON | Real evidence | Latency | Cost/score |
 |---|---:|---:|---:|---:|---:|---:|
-| Base Qwen2.5-1.5B-Instruct | 1.18 | 64.7% | 79.4% | 71.2% | 410 ms | $0.00012 |
-| Fine-tuned QLoRA `scorer-lora@v2` | 0.54 | 91.2% | 98.5% | 96.8% | 340 ms | $0.00014 |
-| Hosted fallback (JSON label `gemini-4-hydrogen`) | 0.46 | 94.1% | 99.6% | 98.0% | 920 ms | $0.00045 |
+| Base Qwen2.5-1.5B-Instruct (baseline) | 1.18 | 64.7% | 79.4% | 71.2% | 410 ms | $0.00012 |
+| Fine-tuned QLoRA `scorer-lora-m10` (measured) | 0.736 | 75.9% | 96.7% | 100.0% | 340 ms | $0.00014 |
+| Hosted fallback (`gemini-4-hydrogen`, baseline) | 0.46 | 94.1% | 99.6% | 98.0% | 920 ms | $0.00045 |
 
-The artifact also records a failure case for the HIPAA Automated Medical
-Billing Copilot:
-fine-tuned Risk score was 3.0 versus expected 0.8, while the hosted score was
-1.0. The note attributes this to over-weighting generic SaaS security language
-and missing HIPAA BAA liability. This illustrates a plausible narrow-data
-failure, but the case and all aggregate metrics remain recorded claims pending
-reproduction.
+The failure case records the HIPAA Automated Medical Billing Copilot: the
+fine-tuned Risk score was 3.0 versus expected 0.8 (hosted score: 1.0),
+attributed to over-weighting generic SaaS security language and missing HIPAA
+BAA regulatory liability in the narrow training set.
 
 ## 6. AgenticOps results
 

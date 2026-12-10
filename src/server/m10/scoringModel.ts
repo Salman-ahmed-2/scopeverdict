@@ -168,6 +168,7 @@ export async function scoreDimensionWithModel(req: ScorerRequest): Promise<Score
   }
 
   // Optional external LoRA container endpoint (M10 Kubernetes service)
+  let scorerServiceFailed = false;
   if (process.env.SCORER_URL && !req.forceHostedFallback) {
     try {
       const resp = await fetch(`${process.env.SCORER_URL}/score`, {
@@ -202,8 +203,9 @@ export async function scoreDimensionWithModel(req: ScorerRequest): Promise<Score
           };
         }
       }
+      scorerServiceFailed = true;
     } catch {
-      // Fall through to retry + hosted fallback
+      scorerServiceFailed = true;
     }
   }
 
@@ -258,7 +260,7 @@ export async function scoreDimensionWithModel(req: ScorerRequest): Promise<Score
     }
   }
 
-  if (!validated || req.forceHostedFallback) {
+  if (!validated || req.forceHostedFallback || scorerServiceFailed) {
     const hosted = await callHostedGeminiScorer(req, rubric);
     if (hosted) {
       fallbackUsed = true;
